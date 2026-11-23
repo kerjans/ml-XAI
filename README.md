@@ -75,7 +75,6 @@ Please acknowledge this work by citing the following if you use the package:
       title={When Machine Learning Models Learn Chemistry I: Quantifying Explainability with Matched Molecular Pairs}, 
       author={Kerrin Janssen, Jan M. Wollschläger, Jonny Proppe and Andreas H. Göller},
       year={2026},
-      archivePrefix={Digital Discovery},
       url={ https://doi.org/10.1039/d5dd00398a}, 
 }
 ```
@@ -85,7 +84,6 @@ Please acknowledge this work by citing the following if you use the package:
       title={When Machine Learning Models Learn Chemistry II: Applying WISP to Real-World Examples}, 
       author={Kerrin Janssen, Jan M. Wollschläger, Jonny Proppe and Andreas H. Göller},
       year={2026},
-      archivePrefix={Digital Discovery},
       url={https://doi.org/10.1039/d5dd00399g}, 
 }
 ```
