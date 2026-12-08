@@ -362,6 +362,52 @@ Descriptor computation costs ~1.5 ms per molecule. The first wiring attempt took
 the worker's adapter re-parsed the structure for every one of the ~195 SMARTS queries; the
 adapter now caches the most recent molecule.
 
+### Phase 3c — Gasteiger charges, and what they did not fix
+
+`app-js/src/shared/gasteiger.js` implements Gasteiger-Marsili partial charges, taking the
+iteration and the parameter table from RDKit's own
+`Code/GraphMol/PartialCharges/GasteigerCharges.cpp` and `GasteigerParams.cpp`. This is the one
+table that could not be extracted from the installed RDKit — it is compiled into the C++ — so
+it was fetched from the published source rather than recalled. That unlocks `PEOE_VSA1-14` and
+the four partial-charge descriptors: **196 of 217 implemented, 178 exact**, with the 18
+charge-derived ones agreeing on 93–97% of molecules.
+
+The approximation that costs those few percent is hybridization. RDKit reads
+`atom->getHybridization()`; `get_json` does not carry it, so it is perceived from the graph —
+steric number first, then a conjugation rule. Deriving that rule took three rounds against
+RDKit:
+
+- Counting double bonds is not enough. The phosphorus of a thiophosphate has one double bond
+  but four connections, so it is sp3. Steric number fixes that.
+- Sterics alone are not enough either. RDKit calls **every** oxygen in aspirin SP2 — the ester
+  and the acid `-OH` included — because each sits beside a carbonyl or an aromatic ring. Without
+  promotion the charges come out visibly too small.
+- Promotion must be restricted to **carbon** or aromatic neighbours. Conjugation does not pass
+  through a hypervalent centre: RDKit keeps a thiophosphate's thioether sulfur and a
+  sulfonamide's nitrogen SP3. Promoting on any π neighbour broke both classes.
+
+What remains is concentrated in nitro groups and other charged conjugated systems, where
+`splitChargeConjugated` needs bond-conjugation flags that `get_json` does not expose.
+
+**The honest headline: this did not close the gap to Python.**
+
+| | 178 descriptors | 196 descriptors | Python (~210) |
+|---|---|---|---|
+| cross-validated MAE | 0.535 | 0.556 | 0.466 |
+| test r² | 0.896 | 0.894 | 0.916 |
+| test MAE | 0.508 | 0.502 | 0.444 |
+
+`PEOE_VSA6` became the second most important feature, so the model does use them — but the net
+effect is within noise. That falsifies the expectation recorded in Phase 3b, where the
+Gasteiger group looked like the main remaining lever because `MaxAbsPartialCharge` was Python's
+third most important feature.
+
+**So the residual gap is not the descriptors.** At 196 features against Python's 210 the
+cross-validated MAE is still 19% worse, which points at the model rather than the inputs:
+exact-threshold splits instead of binned ones, a different hyperparameter search trajectory, and
+sklearn's larger default ensemble. Anyone wanting to close it further should start there, not
+with the 21 descriptors still missing (BCUT2D, `Ipc`, `AvgIpc`, `qed`, `SPS`, `FpDensity*`).
+
 ### Phase 4 — Attributions and heatmaps
 The mutation-based atom attributor via the verified molblock rewrite: 12 organic symbols,
 skip invalid mutations, batch-predict originals plus mutants, `mean(y_org − y_mut)` per atom,

@@ -577,6 +577,29 @@
         const vsaEstate = binnedSum(data.bins.vsaEState, atomVol, estate);
         for (let i = 0; i < vsaEstate.length; i++) out["VSA_EState" + (i + 1)] = vsaEstate[i];
 
+        // --- Gasteiger charges: PEOE_VSA and the partial-charge extremes
+        if (WISP.gasteiger) {
+            const q = WISP.gasteiger.charges(graph);
+            const peoe = binnedSum(data.bins.peoe, q, atomVol);
+            for (let i = 0; i < peoe.length; i++) out["PEOE_VSA" + (i + 1)] = peoe[i];
+
+            if (q.length) {
+                let max = -Infinity;
+                let min = Infinity;
+                for (const value of q) {
+                    if (!Number.isFinite(value)) continue;
+                    if (value > max) max = value;
+                    if (value < min) min = value;
+                }
+                if (Number.isFinite(max) && Number.isFinite(min)) {
+                    out.MaxPartialCharge = max;
+                    out.MinPartialCharge = min;
+                    out.MaxAbsPartialCharge = Math.max(Math.abs(max), Math.abs(min));
+                    out.MinAbsPartialCharge = Math.min(Math.abs(max), Math.abs(min));
+                }
+            }
+        }
+
         if (estate.length) {
             let max = -Infinity;
             let min = Infinity;
@@ -607,6 +630,13 @@
         for (let i = 1; i <= data.bins.smr.length + 1; i++) out.add("SMR_VSA" + i);
         for (let i = 1; i <= data.bins.estate.length + 1; i++) out.add("EState_VSA" + i);
         for (let i = 1; i <= data.bins.vsaEState.length + 1; i++) out.add("VSA_EState" + i);
+        if (WISP.gasteiger) {
+            for (let i = 1; i <= data.bins.peoe.length + 1; i++) out.add("PEOE_VSA" + i);
+            for (const n of [
+                "MaxPartialCharge", "MinPartialCharge",
+                "MaxAbsPartialCharge", "MinAbsPartialCharge",
+            ]) out.add(n);
+        }
         for (const n of [
             "MolWt", "HeavyAtomMolWt", "ExactMolWt", "NumValenceElectrons",
             "NumRadicalElectrons", "NOCount", "NHOHCount", "Chi0", "Chi1",

@@ -24,6 +24,7 @@ importScripts("../shared/ingest.js");
 importScripts("../shared/molblock.js");
 importScripts("../shared/standardize.js");
 importScripts("../shared/descriptor_data.js");
+importScripts("../shared/gasteiger.js");
 importScripts("../shared/descriptors.js");
 importScripts("../shared/features.js");
 importScripts("../shared/mmpdb.js");
