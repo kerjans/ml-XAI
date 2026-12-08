@@ -14,7 +14,26 @@ See [../ROADMAP_JS_PORT.md](../ROADMAP_JS_PORT.md) for the plan and
 - **No server-side logic.** Nothing is uploaded; the dataset is read with
   `FileReader` and processed in Web Workers in the same browser.
 - **No runtime CDN requests.** RDKit.js and D3 are committed under `vendor/`
-  with recorded checksums — see [vendor/VENDOR.md](vendor/VENDOR.md).
+  with recorded checksums and their licence texts — see
+  [vendor/VENDOR.md](vendor/VENDOR.md).
+
+## Third-party licences
+
+Vendoring means redistributing, so each dependency's licence travels with it:
+
+- **RDKit.js** — BSD-3-Clause, © 2021-2022 Valence Discovery Inc., Greg
+  Landrum, Paolo Tosco and other RDKit contributors
+  ([text](vendor/RDKit_minimal.LICENSE.txt)).
+- **D3** — ISC, © 2010-2023 Mike Bostock ([text](vendor/d3.v7.LICENSE.txt)).
+
+Both are permissive and both are satisfied by keeping those notices with the
+files. One open question is recorded in
+[vendor/VENDOR.md](vendor/VENDOR.md): the RDKit WASM has InChI compiled in, and
+InChI carries its own licence, so a public deployment may want an additional
+notice.
+
+Note that this repository itself has no `LICENSE` file, which is a separate
+question from the vendored dependencies.
 
 ## Running it
 
