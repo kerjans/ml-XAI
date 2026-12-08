@@ -224,7 +224,7 @@
         eq(ing.defaultSmilesColumn(columns, ["smiles"]), "smiles");
     });
 
-    test("defaultSmilesColumn takes the LAST 'smi' name, as Python did", () => {
+    test("defaultSmilesColumn takes the LAST 'smi' name", () => {
         const cols = ["smiles_a", "x", "smiles_b"];
         eq(ing.defaultSmilesColumn(cols, ["smiles_a", "smiles_b"]), "smiles_b");
     });

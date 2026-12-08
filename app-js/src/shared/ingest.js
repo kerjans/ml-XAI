@@ -300,8 +300,15 @@
     }
 
     /**
-     * Python picked the *last* column whose name contains "smi"; otherwise fall
+     * Pre-select the *last* column whose name contains "smi"; otherwise fall
      * back to the most molecule-like sniffed column.
+     *
+     * Note on provenance: this "last match wins" rule comes from the loop in
+     * GuessColumnsHandler, but that guess never reached the Python UI — the two
+     * lines in ui.js that would have applied it are commented out, so a Python
+     * user actually got whatever the browser pre-selected, i.e. the first entry
+     * of an alphabetically sorted candidate list. We apply a default on
+     * purpose; it is a divergence, not a reproduction. See ROADMAP §Phase 1.
      */
     function defaultSmilesColumn(columns, smilesColumns) {
         let byName = null;
@@ -311,8 +318,13 @@
     }
 
     /**
-     * Python picked the last numeric column. Never return the SMILES column,
-     * and prefer a column that is fully numeric.
+     * Pre-select the last numeric column, never the SMILES column.
+     *
+     * Same provenance caveat as defaultSmilesColumn: Python computed this and
+     * then did not use it. Both this rule and Python's effective one
+     * (alphabetically first) are arbitrary — neither can know which property
+     * the user wants to model. The Dataset panel exists so the pick is visible
+     * and cheap to correct.
      */
     function defaultTargetColumn(columns, numericColumns, smilesCol) {
         const usable = numericColumns.filter((c) => c !== smilesCol);

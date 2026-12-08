@@ -184,22 +184,34 @@ WebAssembly.
 
 Delivered: delimiter sniffing; RFC-4180 quoting, CRLF, BOM, blank and short rows, and
 duplicate/blank header names; SDF parsing with data fields and the title line; column
-inference reproducing `all_columns` / `all_smiles_columns` / `all_float_columns` and the
-`smi`-name and last-numeric defaults; whole-dataset validation; the 5000-row cap with seeded
-sampling; job-name-from-filename. Plus the **dataset preview the Python UI had a `TODO` for**,
+inference producing `all_columns` / `all_smiles_columns` / `all_float_columns`; whole-dataset
+validation; the 5000-row cap with seeded sampling; job-name-from-filename. Plus the **dataset
+preview the Python UI had a `TODO` for**,
 as a new first tab: parsed format and row count, how many SMILES parse, how many targets are
 numeric, how many rows are genuinely usable, inferred task type, warnings for dropped rows and
 downsampling, rendered molecules, and a preview table with the chosen columns highlighted.
 Changing a column re-validates the whole file, so the panel always shows what Submit would run
 on.
 
-Two deliberate divergences from Python, both documented in the source:
+Deliberate divergences from Python, all documented in the source:
 
 - **Delimiter sniffing scores candidates** instead of taking the first that does not raise.
   pandas almost never raises, so a tab-separated file whose cells contain commas came back as a
   single column; there is a test for exactly that case.
 - **The job name is not overwritten** once the user has edited it. Python re-set it on every
   upload, discarding a typed name.
+- **Column defaults are applied at all.** `GuessColumnsHandler` computed `smiles_col` and
+  `target_col` and sent them to the browser, but the two lines in `ui.js` that would apply them
+  are commented out, so the guess was dead code: a Python user got whatever the browser
+  pre-selected, which is the first entry of the alphabetically sorted candidate list. We apply
+  an explicit default (last `smi`-named column; last numeric column). Both rules — ours and
+  Python's effective one — are arbitrary, since neither can know which property the user wants
+  to model. Kept as-is by decision; the Dataset panel makes the pick visible and cheap to
+  change, which is the real mitigation. Worth revisiting with a smarter heuristic (exclude
+  identifier-like columns, prefer property-sounding names).
+- **Guessing reads the whole file.** Python inferred columns from `nrows=30`, so its dtype
+  detection ran on a 30-row sample; we validate every row, which is what lets the Dataset panel
+  report exact usable-row counts.
 
 Verification — 44 browser tests (`app-js/tests/`, no test runner, no Node), plus end-to-end
 checks in the browser: `examples/delaney-processed.csv` reports 1128 rows with 100% valid
