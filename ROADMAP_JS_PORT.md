@@ -219,11 +219,50 @@ SMILES and 100% numeric targets; an 8-record SDF fixture generated with RDKit pa
 columns with SMILES derived from the molblocks and the `_Name` title extracted; switching the
 target column re-validates; a full job still runs with no console errors.
 
-### Phase 2 — Chemistry core
-Standardizer subset + duplicate filtering (including the drop-the-whole-group-on-conflicting-targets
-rule); task-type detection; the four feature blocks (three via RDKit.js, descriptors as
-discussed); a graph utility layer over `get_json` (neighbours, rings, paths, heavy-atom counts)
-that later phases build on.
+### Phase 2 — Chemistry core ✅ done
+
+Three new dual-loaded modules, all reaching RDKit only through an injected adapter so they stay
+testable without WebAssembly:
+
+- **`molblock.js`** — V2000 parse / edit / serialise. Since RDKit.js exposes no `RWMol`, every
+  structural edit goes through the molblock as text. Also the foundation for the Phase 4 atom
+  mutator, which currently does ad-hoc column slicing.
+- **`standardize.js`** — the measured-useful subset: largest fragment, selective uncharging,
+  isotope stripping, stereo removal, plus `filterDuplicates` with the
+  drop-the-whole-group-on-conflicting-targets rule. `Normalizer`/`Reionizer`/`MetalDisconnector`
+  are skipped as measured no-ops (§7.1); canonical tautomerization is not implemented.
+- **`features.js`** — all four blocks: Morgan 2048/r2, RDK `maxPath=7`, MACCS 167, descriptors.
+
+Stages 1 and 2a of the worker are now real; model training, attributions, MMPs and analytics
+remain mock.
+
+**Parity against Python** (`app-js/tests/parity.html`, first 200 molecules of
+`examples/delaney-processed.csv`):
+
+| Comparison | Result |
+|---|---|
+| vs Python with tautomerization **disabled** — the like-for-like test | **200 / 200 exact** |
+| vs Python's **full** pipeline | 192 / 200 (the 8 are the tautomer step we skip) |
+| JS standardization failures | 0 |
+
+Whole-dataset cross-check on all 1128 delaney rows — JS and Python agree exactly: 1128/1128
+standardized, 7 duplicate groups collapsed, 6 dropped for conflicting targets, **1109 retained**
+either way. Python produces the same 1109 with *and* without tautomerization, independently
+confirming the §7.1 finding that the tautomer step collapses no additional duplicates.
+
+**A real bug the parity test caught.** The first run matched only 188/200, and every mismatch
+was a nitro group: the uncharger was stripping the `[O-]` of `[N+](=O)[O-]` to give
+`[N+](=O)O`, a different molecule. Valence alone is not enough — a charge bonded to an opposite
+charge is structural (nitro, N-oxides, azides, ylides) and must be left alone, while *separated*
+opposite charges (a zwitterion, a counter-ion) should still be neutralised. With that rule the
+match went to 200/200. This is the case for parity testing early rather than at Phase 7.
+
+Measured featurization cost for 1109 molecules: Morgan 206 ms, RDK 639 ms, MACCS 479 ms,
+descriptors 599 ms. The descriptor block comes out **43 wide against Python's ~210**, as
+predicted in §3.2.
+
+Deferred: the graph utility layer over `get_json` moves to Phase 5, where the MMP fragmenter is
+its first real consumer — building it now would be speculative.
 
 ### Phase 3 — ML core
 `StandardScaler`, pipeline, `KFold(5, shuffle, seed)`, the metric set (`r²` as squared Pearson,

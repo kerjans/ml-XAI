@@ -2,14 +2,17 @@
  * Compute worker (classic worker — importScripts is required for the vendored
  * Emscripten/UMD builds, which ES module workers cannot load).
  *
- * Phase 1 status:
- *   - Ingest is REAL and lives in src/shared/ingest.js: delimiter sniffing,
- *     CSV/SDF parsing, column inference, whole-dataset validation and seeded
- *     downsampling. This worker only supplies the RDKit-backed callbacks.
- *   - `runJob` is still a MOCK pipeline. It walks the real stage list over the
- *     real, validated molecules and their real atom counts, then fabricates the
- *     numbers. Everything it returns is labelled as mock in the UI. Phases 2-6
- *     replace the stage bodies one at a time.
+ * This file owns no algorithms. It supplies RDKit-backed adapters to the
+ * shared modules and sequences the pipeline stages.
+ *
+ * Status:
+ *   REAL  ingest            src/shared/ingest.js
+ *   REAL  standardization   src/shared/standardize.js  (subset — see its header)
+ *   REAL  duplicate filter  src/shared/standardize.js
+ *   REAL  featurization     src/shared/features.js
+ *   MOCK  model training, attribution values, MMP generation, WISP analytics
+ *
+ * Mock output is flagged `mock: true` and every panel that shows it says so.
  */
 
 /* global d3, initRDKitModule, WISP */
@@ -18,6 +21,9 @@ importScripts("../../vendor/d3.v7.min.js");
 importScripts("../../vendor/RDKit_minimal.js");
 importScripts("../shared/protocol.js");
 importScripts("../shared/ingest.js");
+importScripts("../shared/molblock.js");
+importScripts("../shared/standardize.js");
+importScripts("../shared/features.js");
 
 const WASM_URL = new URL("../../vendor/RDKit_minimal.wasm", self.location.href).href;
 const PREVIEW_ROWS = 12;
@@ -57,11 +63,18 @@ function withMol(input, fn) {
     }
 }
 
-/**
- * Parsing every candidate value repeatedly is the single hottest thing the
- * ingest path does, so memoise it. Bounded so a huge file cannot grow it
- * without limit.
- */
+/** Adapter handed to the shared modules so they never touch RDKit directly. */
+const chem = {
+    withMol,
+    canonicalize: (smiles) => withMol(smiles, (m) => m.get_smiles()),
+    heavyAtomCount: (smiles) => withMol(smiles, (m) => m.get_num_atoms()),
+    smilesToMolblock: (smiles) => withMol(smiles, (m) => m.get_molblock()),
+    molblockToSmiles: (molblock) => withMol(molblock, (m) => m.get_smiles()),
+};
+
+const featureSet = WISP.features.make(chem);
+
+/** Parsing the same candidate value repeatedly is the hottest ingest cost. */
 const molCache = new Map();
 const MOL_CACHE_LIMIT = 20000;
 
@@ -69,32 +82,20 @@ function isMolecule(value) {
     if (!value) return false;
     const cached = molCache.get(value);
     if (cached !== undefined) return cached;
-
-    const atoms = withMol(value, (m) => m.get_num_atoms());
+    const atoms = chem.heavyAtomCount(value);
     const ok = Boolean(atoms && atoms > 0);
     if (molCache.size < MOL_CACHE_LIMIT) molCache.set(value, ok);
     return ok;
 }
 
-function molblockToSmiles(molblock) {
-    return withMol(molblock, (m) => m.get_smiles());
-}
+const ingestDeps = { molblockToSmiles: chem.molblockToSmiles };
 
-const ingestDeps = { molblockToSmiles };
+// ---------------------------------------------------------------- requests
 
-// --------------------------------------------------------------- requests
-
-/**
- * Parse a dataset and infer its columns.
- * Returns preview rows and validation stats for the inferred selection, so the
- * UI can show the user what it is about to run on.
- */
 function guessColumns(payload) {
     const ing = WISP.ingest;
     const parsed = ing.parseDataset(payload.text, ingestDeps);
-    if (!parsed.rows.length) {
-        throw new Error("No rows could be parsed from this file.");
-    }
+    if (!parsed.rows.length) throw new Error("No rows could be parsed from this file.");
 
     const { rows, columns, format } = parsed;
     const smilesColumns = ing.sniffSmilesColumns(rows, columns, isMolecule);
@@ -116,21 +117,17 @@ function guessColumns(payload) {
         smilesCol,
         targetCol,
         validation,
-        preview: {
-            columns,
-            rows: rows.slice(0, PREVIEW_ROWS),
-        },
+        preview: { columns, rows: rows.slice(0, PREVIEW_ROWS) },
     };
 }
 
-/** Re-validate after the user changes a column selection. */
 function validateSelection(payload) {
     const ing = WISP.ingest;
     const parsed = ing.parseDataset(payload.text, ingestDeps);
     return ing.validateSelection(parsed.rows, payload.smilesCol, payload.targetCol, isMolecule);
 }
 
-// --------------------------------------------------------------- mock run
+// ------------------------------------------------------------ real stages
 
 function report(id, stage, fraction) {
     self.postMessage({ id, type: WISP.RES.PROGRESS, stage, fraction });
@@ -141,37 +138,116 @@ function log(id, line, stream) {
 }
 
 /**
- * Build the working molecule set: keep rows with a parseable SMILES and a
- * numeric target, apply the 5000-row cap, record real atom counts.
- * This part is real — it is the only honest way to size the mock attributions.
+ * Stage 1, for real: pull the selected columns, standardize, drop duplicates,
+ * apply the row cap, and record heavy-atom counts.
  */
-function collectMolecules(rows, spec, rng) {
+function buildDataset(id, rows, spec, rng) {
     const ing = WISP.ingest;
+    const std = WISP.standardize;
 
-    const kept = [];
-    let invalid = 0;
+    // --- select usable rows
+    const raw = [];
+    let skipped = 0;
     rows.forEach((row, index) => {
         const smiles = row[spec.smilesCol];
         const target = Number(row[spec.targetCol]);
         if (ing.isBlank(smiles) || !Number.isFinite(target)) {
-            invalid++;
+            skipped++;
             return;
         }
-        const info = withMol(String(smiles).trim(), (m) => ({
-            canonical: m.get_smiles(),
-            atoms: m.get_num_atoms(),
-        }));
-        if (!info || !info.atoms) {
-            invalid++;
+        const idValue =
+            spec.idCol && !ing.isBlank(row[spec.idCol]) ? String(row[spec.idCol]).trim() : String(index);
+        raw.push({ id: idValue, input: String(smiles).trim(), target });
+    });
+    if (skipped) log(id, `${skipped} row(s) skipped (blank SMILES or non-numeric target)`);
+
+    // --- standardize
+    const standardized = [];
+    /** @type {Record<string, number>} */
+    const errors = {};
+    let changed = 0;
+
+    raw.forEach((entry, i) => {
+        const result = std.standardize(entry.input, chem);
+        if (!result.smiles) {
+            errors[result.error] = (errors[result.error] || 0) + 1;
             return;
         }
-        const id = spec.idCol && !ing.isBlank(row[spec.idCol]) ? String(row[spec.idCol]) : String(index);
-        kept.push({ id, smiles: info.canonical, atoms: info.atoms, target });
+        if (result.changed) changed++;
+        standardized.push({ id: entry.id, smiles: result.smiles, target: entry.target });
+
+        if (i % 250 === 0 && i > 0) {
+            report(id, WISP.STAGES[0], 0.02 + 0.13 * (i / raw.length));
+        }
     });
 
-    const capped = ing.capRows(kept, ing.MAX_ROWS, rng);
-    return { mols: capped.rows, invalid, downsampled: capped.downsampled };
+    log(id, `standardized ${standardized.length} of ${raw.length} molecule(s); ${changed} changed`);
+    for (const [kind, count] of Object.entries(errors)) {
+        log(id, `  ${count} rejected: ${kind}`);
+    }
+
+    // --- duplicate filtering
+    const deduped = std.filterDuplicates(standardized, "smiles", "target");
+    const s = deduped.stats;
+    if (s.mergedGroups || s.droppedConflicting) {
+        log(
+            id,
+            `duplicates: ${s.mergedGroups} group(s) collapsed, ` +
+                `${s.droppedConflicting} group(s) dropped for conflicting targets ` +
+                `(${s.droppedRows} row(s) removed)`
+        );
+    }
+
+    // --- row cap
+    const capped = ing.capRows(deduped.rows, ing.MAX_ROWS, rng);
+    if (capped.downsampled) log(id, `WARNING: DOWNSAMPLE data to ${ing.MAX_ROWS} entries`);
+
+    // --- heavy atom counts
+    const mols = [];
+    for (const entry of capped.rows) {
+        const atoms = chem.heavyAtomCount(entry.smiles);
+        if (atoms && atoms > 0) mols.push({ ...entry, atoms });
+    }
+
+    return {
+        mols,
+        standardization: {
+            input: raw.length,
+            skipped,
+            standardized: standardized.length,
+            changed,
+            errors,
+            duplicates: s,
+            downsampled: capped.downsampled,
+            final: mols.length,
+        },
+    };
 }
+
+/**
+ * Stage 2a, for real: compute the feature blocks. The model that consumes them
+ * is still mock, but the matrices and their widths are genuine.
+ */
+function computeFeatures(id, mols) {
+    const smilesList = mols.map((m) => m.smiles);
+    const out = {};
+
+    for (const [name, block] of Object.entries(featureSet.blocks)) {
+        const t0 = Date.now();
+        const result = WISP.features.computeMatrix(smilesList, block.compute);
+        const ms = Date.now() - t0;
+        out[name] = { width: result.width, failed: result.failed.length };
+        log(id, `  ${name}: ${result.matrix.length} x ${result.width} (${ms} ms, ${result.failed.length} failed)`);
+    }
+
+    const names = featureSet.descriptorNames();
+    if (names.length) {
+        log(id, `  descriptor block exposes ${names.length} descriptors (Python used ~210)`);
+    }
+    return out;
+}
+
+// --------------------------------------------------------------- mock run
 
 async function runJob(id, payload) {
     const t0 = Date.now();
@@ -183,31 +259,31 @@ async function runJob(id, payload) {
     const stages = WISP.STAGES;
     const ended = (name) => `Ending step: ${name}`;
 
-    // ---- stage 1: standardization (real parsing + filtering, no standardizer)
+    // ---- stage 1: standardization (REAL)
     report(id, stages[0], 0.02);
     log(id, `Starting step: ${stages[0]}`);
-    const { mols, invalid, downsampled } = collectMolecules(parsed.rows, spec, rng);
+    const built = buildDataset(id, parsed.rows, spec, rng);
+    const mols = built.mols;
     if (!mols.length) {
-        throw new Error("No molecules could be parsed together with a numeric target.");
+        throw new Error("No molecules survived standardization with a numeric target.");
     }
-    if (downsampled) log(id, `WARNING: DOWNSAMPLE data to ${ing.MAX_ROWS} entries`);
-    if (invalid) log(id, `${invalid} row(s) skipped (unparseable SMILES or non-numeric target)`);
-    log(id, "NOTE: full standardization is not implemented yet (phase 2)");
+    log(id, "NOTE: canonical tautomerization is not applied (see ROADMAP 7.1)");
     log(id, ended(stages[0]));
 
     const taskType = ing.detectTaskType(mols.map((m) => m.target));
     log(id, `Task type: ${taskType}`);
     log(id, `${mols.length} molecule(s) retained`);
 
-    // ---- stage 2: train model (mock)
+    // ---- stage 2: features (REAL) + model selection (MOCK)
     report(id, stages[1], 0.2);
     log(id, `Starting step: ${stages[1]}`);
-    await sleep(300);
-    const features = ["RDK_Fingerprint", "descriptors"];
-    const models = ["HistGradientBoostingRegressor", "RandomForestRegressor"];
+    log(id, "Computing feature blocks:");
+    const featureInfo = computeFeatures(id, mols);
+
+    await sleep(200);
     const gridSearch = [];
-    for (const model of models) {
-        for (const feature of features) {
+    for (const model of ["HistGradientBoostingRegressor", "RandomForestRegressor"]) {
+        for (const feature of ["RDK_Fingerprint", "descriptors"]) {
             const mae = 0.4 + rng() * 1.2;
             gridSearch.push({
                 model,
@@ -221,8 +297,8 @@ async function runJob(id, payload) {
     }
     gridSearch.sort((a, b) => a.mae - b.mae);
     const best = gridSearch[0];
-    log(id, `Best Model: ${best.model}`);
-    log(id, `With a MAE of: ${best.mae.toFixed(4)}`);
+    log(id, `Best Model: ${best.model} (MOCK)`);
+    log(id, `With a MAE of: ${best.mae.toFixed(4)} (MOCK)`);
     log(id, `Feature: ${best.feature}`);
     log(id, ended(stages[1]));
 
@@ -236,7 +312,7 @@ async function runJob(id, payload) {
         metrics: { r2: best.r2, R2: best.R2, mae: best.mae, rmse: best.rmse },
     };
 
-    // ---- stage 3: atom attributions (mock values, real atom counts)
+    // ---- stage 3: atom attributions (MOCK values, real atom counts)
     report(id, stages[2], 0.45);
     log(id, `Starting step: ${stages[2]}`);
     let heatmaps;
@@ -244,8 +320,8 @@ async function runJob(id, payload) {
         log(id, "Skipping Atom Attributions");
         heatmaps = mols.map((m) => ({ id: m.id, smiles: m.smiles, attributions: new Array(m.atoms).fill(0) }));
     } else {
-        await sleep(350);
-        const totalAtoms = mols.reduce((s, m) => s + m.atoms, 0);
+        await sleep(300);
+        const totalAtoms = mols.reduce((sum, m) => sum + m.atoms, 0);
         log(id, `${mols.length} molecules, ${totalAtoms} heavy atoms`);
         log(id, `the real attributor will need ~${totalAtoms * 11} predictions here`);
         heatmaps = mols.map((m) => {
@@ -265,10 +341,10 @@ async function runJob(id, payload) {
     log(id, `${heatmaps.length} heatmap(s) will be rendered on demand`);
     log(id, ended(stages[3]));
 
-    // ---- stage 5: MMPs (mock pairing, real target differences)
+    // ---- stage 5: MMPs (MOCK pairing, real target differences)
     report(id, stages[4], 0.8);
     log(id, `Starting step: ${stages[4]}`);
-    await sleep(200);
+    await sleep(180);
     const RULES = [
         "[*:1]H>>[*:1]C", "[*:1]H>>[*:1]F", "[*:1]H>>[*:1]Cl", "[*:1]C>>[*:1]CC",
         "[*:1]OC>>[*:1]O", "[*:1]F>>[*:1]Cl", "[*:1]H>>[*:1]O", "[*:1]C>>[*:1]N",
@@ -288,19 +364,19 @@ async function runJob(id, payload) {
             smiles2: b.smiles,
         });
     }
-    log(id, `${mmpOverview.length} pair(s) (mock)`);
+    log(id, `${mmpOverview.length} pair(s) (MOCK)`);
     log(id, ended(stages[4]));
 
-    // ---- stage 6: predict on MMPs (mock)
+    // ---- stage 6: predict on MMPs (MOCK)
     report(id, stages[5], 0.92);
     log(id, `Starting step: ${stages[5]}`);
-    await sleep(120);
+    await sleep(100);
     log(id, ended(stages[5]));
 
-    const featureImportance = [
-        "CrippenClogP", "CrippenMR", "tpsa", "amw", "NumRotatableBonds",
-        "FractionCSP3", "NumHBD", "NumHBA", "labuteASA", "chi1v",
-    ]
+    const featureImportance = (featureSet.descriptorNames().length
+        ? featureSet.descriptorNames().slice(0, 10)
+        : ["CrippenClogP", "CrippenMR", "tpsa", "amw", "NumRotatableBonds"]
+    )
         .map((name) => {
             const r = ing.mulberry32(ing.hashString(name));
             const mean = r() * 0.35;
@@ -329,12 +405,14 @@ async function runJob(id, payload) {
     };
 
     report(id, "done", 1);
-    log(id, `WISP done (mock) in ${((Date.now() - t0) / 1000).toFixed(2)}s`);
+    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s (model and MMPs still mock)`);
 
     return {
         mock: true,
         taskType,
         nMolecules: mols.length,
+        standardization: built.standardization,
+        featureInfo,
         gridSearch,
         evaluation,
         heatmaps,

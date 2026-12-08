@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — parity against Python</title>
+    <style>
+        body {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            background: #10243f;
+            color: #e6ecf7;
+            margin: 0;
+            padding: 24px;
+            font-size: 13px;
+            line-height: 1.55;
+        }
+
+        h1 { font-size: 18px; margin: 0 0 4px; }
+        .sub { opacity: .6; margin-bottom: 20px; max-width: 70ch; }
+        .summary { padding: 10px 14px; border-radius: 4px; font-weight: 700; margin: 14px 0 8px; }
+        .pass { background: #10431f; color: #86f0a6; }
+        .fail { background: #4a1016; color: #ffb3bd; }
+        .warn { background: #4a3a10; color: #ffe08a; }
+        table { border-collapse: collapse; margin-top: 10px; width: 100%; }
+        th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #22395c; vertical-align: top; }
+        th { opacity: .6; font-weight: 400; }
+        td.smi { font-size: 12px; word-break: break-all; }
+    </style>
+</head>
+
+<body>
+    <h1>Parity: JavaScript standardizer vs Python</h1>
+    <p class="sub">
+        Compares <code>src/shared/standardize.js</code> against a reference produced by the
+        Python <code>Standardizer</code> on the first 200 molecules of
+        <code>examples/delaney-processed.csv</code>, using WISP's own configuration.
+        The JS port does not implement canonical tautomerization, so the honest
+        comparison is against the Python run with that step disabled; both are shown.
+        Results are also left on <code>window.__parityResults</code>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/d3.v7.min.js"></script>
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/molblock.js"></script>
+    <script src="../src/shared/standardize.js"></script>
+
+    <script>
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            function withMol(input, fn) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(input);
+                    if (!mol || !mol.is_valid()) return null;
+                    return fn(mol);
+                } catch (e) {
+                    return null;
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            const chem = {
+                canonicalize: (s) => withMol(s, (m) => m.get_smiles()),
+                heavyAtomCount: (s) => withMol(s, (m) => m.get_num_atoms()),
+                smilesToMolblock: (s) => withMol(s, (m) => m.get_molblock()),
+                molblockToSmiles: (mb) => withMol(mb, (m) => m.get_smiles()),
+            };
+
+            const fixture = await (await fetch("fixtures/standardized_delaney.json")).json();
+
+            let matchFull = 0, matchNoTaut = 0, jsFailed = 0;
+            const mismatches = [];
+
+            for (const rec of fixture.records) {
+                const res = WISP.standardize.standardize(rec.input, chem);
+                const js = res.smiles;
+                if (!js) { jsFailed++; }
+
+                // Compare canonical forms through the same toolkit, so the
+                // comparison is about standardization, not SMILES writing.
+                const pyFull = rec.python ? chem.canonicalize(rec.python) : null;
+                const pyNoTaut = rec.python_no_tautomer ? chem.canonicalize(rec.python_no_tautomer) : null;
+
+                if (js && js === pyFull) matchFull++;
+                if (js && js === pyNoTaut) matchNoTaut++;
+                else if (mismatches.length < 15) {
+                    mismatches.push({ input: rec.input, js, py: pyNoTaut, pyFull });
+                }
+            }
+
+            const n = fixture.records.length;
+            window.__parityResults = {
+                total: n,
+                matchFull,
+                matchNoTaut,
+                jsFailed,
+                mismatchSample: mismatches,
+            };
+
+            const pct = (x) => ((x / n) * 100).toFixed(1) + "%";
+            out.innerHTML = "";
+
+            const headline = document.createElement("div");
+            const rate = matchNoTaut / n;
+            headline.className = "summary " + (rate >= 0.98 ? "pass" : rate >= 0.9 ? "warn" : "fail");
+            headline.textContent =
+                `${matchNoTaut}/${n} (${pct(matchNoTaut)}) match Python with tautomerization disabled` +
+                ` — the like-for-like comparison`;
+            out.appendChild(headline);
+
+            const second = document.createElement("div");
+            second.className = "summary warn";
+            second.textContent =
+                `${matchFull}/${n} (${pct(matchFull)}) match Python's full pipeline` +
+                ` (the gap is the tautomer step we deliberately do not implement)`;
+            out.appendChild(second);
+
+            if (jsFailed) {
+                const f = document.createElement("div");
+                f.className = "summary fail";
+                f.textContent = `${jsFailed} molecule(s) failed to standardize in JS`;
+                out.appendChild(f);
+            }
+
+            if (mismatches.length) {
+                const table = document.createElement("table");
+                table.innerHTML =
+                    "<tr><th>input</th><th>javascript</th><th>python (no tautomer)</th></tr>";
+                for (const m of mismatches) {
+                    const tr = document.createElement("tr");
+                    for (const v of [m.input, m.js, m.py]) {
+                        const td = document.createElement("td");
+                        td.className = "smi";
+                        td.textContent = v === null ? "(failed)" : v;
+                        tr.appendChild(td);
+                    }
+                    table.appendChild(tr);
+                }
+                out.appendChild(table);
+            }
+        })().catch((err) => {
+            document.getElementById("out").textContent = "FAILED: " + err;
+        });
+    </script>
+</body>
+
+</html>
