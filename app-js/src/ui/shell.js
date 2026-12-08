@@ -144,10 +144,13 @@ export function placeholder(panelId, message) {
     panel.appendChild(p);
 }
 
-/** A banner marking fabricated Phase 0 output. */
-export function mockBanner(text) {
+/** A highlighted note banner. */
+export function noteBanner(text) {
     const div = document.createElement("div");
     div.className = "mock-note";
     div.textContent = text;
     return div;
 }
+
+/** A banner marking fabricated output that must not be mistaken for a result. */
+export const mockBanner = noteBanner;

@@ -18,6 +18,7 @@
     WISP.REQ = {
         PING: "ping",
         GUESS_COLUMNS: "guessColumns",
+        VALIDATE_SELECTION: "validateSelection",
         RUN_JOB: "runJob",
     };
 

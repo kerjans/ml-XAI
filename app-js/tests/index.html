@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WISP JS — tests</title>
+    <style>
+        body {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            background: #10243f;
+            color: #e6ecf7;
+            margin: 0;
+            padding: 24px;
+            font-size: 13px;
+            line-height: 1.55;
+        }
+
+        h1 {
+            font-size: 18px;
+            margin: 0 0 4px;
+        }
+
+        .sub {
+            opacity: .6;
+            margin-bottom: 20px;
+        }
+
+        h2 {
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: .08em;
+            opacity: .55;
+            margin: 20px 0 6px;
+            font-weight: 400;
+        }
+
+        .summary {
+            padding: 10px 14px;
+            border-radius: 4px;
+            font-weight: 700;
+            margin-bottom: 8px;
+        }
+
+        .summary.pass {
+            background: #10431f;
+            color: #86f0a6;
+        }
+
+        .summary.fail {
+            background: #4a1016;
+            color: #ffb3bd;
+        }
+
+        .case {
+            padding: 2px 0;
+            white-space: pre-wrap;
+        }
+
+        .case.pass {
+            color: #86f0a6;
+        }
+
+        .case.fail {
+            color: #ffb3bd;
+            font-weight: 700;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>WISP JS — tests</h1>
+    <p class="sub">
+        No test runner, because there is no Node. These run in the browser against the same
+        files the app loads. Serve the repo and open this page; results also land on
+        <code>window.__testResults</code>.
+    </p>
+
+    <div id="results"></div>
+
+    <!-- dependencies, in load order -->
+    <script src="../vendor/d3.v7.min.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/ingest.js"></script>
+
+    <!-- harness, then suites -->
+    <script src="harness.js"></script>
+    <script src="ingest.tests.js"></script>
+    <script src="protocol.tests.js"></script>
+
+    <script>
+        reportResults();
+    </script>
+</body>
+
+</html>

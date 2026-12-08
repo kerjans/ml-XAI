@@ -15,6 +15,7 @@ import { renderJobList, setSelected } from "./ui/joblist.js";
 import { renderModels, renderEvaluation, renderImportance, renderWisp } from "./ui/panels.js";
 import { renderMMPOverview } from "./ui/mmp.js";
 import { setHeatmapData, renderHeatmaps } from "./ui/heatmaps.js";
+import { renderDataset } from "./ui/dataset.js";
 
 const WORKER_URL = new URL("./workers/compute.worker.js", import.meta.url);
 
@@ -55,10 +56,12 @@ async function main() {
 
     onTabShown((panelId) => {
         if (panelId === "panel-heatmaps") renderHeatmaps();
+        if (panelId === "panel-dataset") renderDataset();
     });
 
     await refresh();
     resetPanels();
+    renderDataset();
 }
 
 function initJobListWiring() {

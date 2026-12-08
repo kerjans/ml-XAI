@@ -175,12 +175,37 @@ molecules and atom counts, then fabricates the numbers. Every panel showing fabr
 carries a banner saying so, so no mock value can be mistaken for a result. Phases 2–6 replace
 the stage bodies one at a time.
 
-### Phase 1 — Data in
-CSV parsing with the same delimiter sniffing order (`,` → `\t` → `;`); SDF parsing (split on
-`$$$$`, parse each block via `get_mol`, derive SMILES, drop failures); column inference
-reproducing `all_columns` / `all_smiles_columns` / `all_float_columns` and the `smi`-name and
-numeric-dtype defaults; the 5000-row cap with seeded sampling; job-name-from-filename. Add a
-dataset preview table — the current app has a `TODO` for exactly this.
+### Phase 1 — Data in ✅ done
+
+Ingest lives in `app-js/src/shared/ingest.js`, a dual-loaded classic script so the compute
+worker and the browser test page use the identical code. It takes an `isMolecule` callback
+rather than importing RDKit, which keeps the whole module testable without instantiating
+WebAssembly.
+
+Delivered: delimiter sniffing; RFC-4180 quoting, CRLF, BOM, blank and short rows, and
+duplicate/blank header names; SDF parsing with data fields and the title line; column
+inference reproducing `all_columns` / `all_smiles_columns` / `all_float_columns` and the
+`smi`-name and last-numeric defaults; whole-dataset validation; the 5000-row cap with seeded
+sampling; job-name-from-filename. Plus the **dataset preview the Python UI had a `TODO` for**,
+as a new first tab: parsed format and row count, how many SMILES parse, how many targets are
+numeric, how many rows are genuinely usable, inferred task type, warnings for dropped rows and
+downsampling, rendered molecules, and a preview table with the chosen columns highlighted.
+Changing a column re-validates the whole file, so the panel always shows what Submit would run
+on.
+
+Two deliberate divergences from Python, both documented in the source:
+
+- **Delimiter sniffing scores candidates** instead of taking the first that does not raise.
+  pandas almost never raises, so a tab-separated file whose cells contain commas came back as a
+  single column; there is a test for exactly that case.
+- **The job name is not overwritten** once the user has edited it. Python re-set it on every
+  upload, discarding a typed name.
+
+Verification — 44 browser tests (`app-js/tests/`, no test runner, no Node), plus end-to-end
+checks in the browser: `examples/delaney-processed.csv` reports 1128 rows with 100% valid
+SMILES and 100% numeric targets; an 8-record SDF fixture generated with RDKit parses to 4
+columns with SMILES derived from the molblocks and the `_Name` title extracted; switching the
+target column re-validates; a full job still runs with no console errors.
 
 ### Phase 2 — Chemistry core
 Standardizer subset + duplicate filtering (including the drop-the-whole-group-on-conflicting-targets
