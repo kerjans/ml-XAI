@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — mmpdb parity</title>
+    <style>
+        body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+               background: #10243f; color: #e6ecf7; margin: 0; padding: 24px;
+               font-size: 13px; line-height: 1.55; }
+        h1 { font-size: 18px; margin: 0 0 4px; }
+        h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+             opacity: .55; margin: 20px 0 6px; font-weight: 400; }
+        .sub { opacity: .6; margin-bottom: 18px; max-width: 80ch; }
+        .summary { padding: 10px 14px; border-radius: 4px; font-weight: 700; margin: 8px 0; }
+        .pass { background: #10431f; color: #86f0a6; }
+        .fail { background: #4a1016; color: #ffb3bd; }
+        .warn { background: #4a3a10; color: #ffe08a; }
+        table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+        th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid #22395c;
+                 font-size: 12px; word-break: break-all; }
+        th { opacity: .6; font-weight: 400; }
+    </style>
+</head>
+
+<body>
+    <h1>mmpdb parity</h1>
+    <p class="sub">
+        Checks <code>src/shared/mmpdb.js</code> against output from the real
+        <code>mmpdb 2.1</code> CLI, run exactly as <code>WISP/create_MMPs.py</code> runs it
+        (<code>fragment --num-cuts 1</code> then <code>index --max-variable-ratio 0.2</code>).
+        Inputs are WISP-standardized, so they are achiral — which is what allows the port to
+        skip mmpdb's chiral enumeration.
+        Results land on <code>window.__mmpParity</code>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/d3.v7.min.js"></script>
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/molblock.js"></script>
+    <script src="../src/shared/mmpdb.js"></script>
+
+    <script>
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            function withMol(input, fn) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(input);
+                    if (!mol || !mol.is_valid()) return null;
+                    return fn(mol);
+                } catch (e) {
+                    return null;
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            /** Cache query molecules: the cut SMARTS is reused for every molecule. */
+            const qcache = new Map();
+            function qmol(smarts) {
+                let q = qcache.get(smarts);
+                if (q === undefined) {
+                    q = RDKit.get_qmol(smarts);
+                    qcache.set(smarts, q);
+                }
+                return q;
+            }
+
+            const chem = {
+                canonicalize: (s) => withMol(s, (m) => m.get_smiles()),
+                heavyAtomCount: (s) => withMol(s, (m) => m.get_num_atoms()),
+                smilesToMolblock: (s) => withMol(s, (m) => m.get_molblock()),
+                molblockToSmiles: (mb) => withMol(mb, (m) => m.get_smiles()),
+                // RDKit.js returns "{}" rather than "[]" when nothing matches.
+                matchSmarts: (s, smarts) =>
+                    withMol(s, (m) => {
+                        const q = qmol(smarts);
+                        if (!q) return [];
+                        try {
+                            const parsed = JSON.parse(m.get_substruct_matches(q));
+                            return Array.isArray(parsed) ? parsed : [];
+                        } catch (e) {
+                            return [];
+                        }
+                    }) || [],
+                // [[atomIdx, "(?)" | "(R)" | "(S)"], ...]
+                stereoTags: (input) =>
+                    withMol(input, (m) => {
+                        try {
+                            return JSON.parse(m.get_stereo_tags()).CIP_atoms || [];
+                        } catch (e) {
+                            return [];
+                        }
+                    }) || [],
+                implicitHs: (s) =>
+                    withMol(s, (m) => {
+                        const doc = JSON.parse(m.get_json());
+                        const mol = doc.molecules && doc.molecules[0];
+                        if (!mol) return null;
+                        const d = (doc.defaults && doc.defaults.atom) || {};
+                        const fallback = d.impHs || 0;
+                        return mol.atoms.map((a) =>
+                            a.impHs === undefined ? fallback : a.impHs
+                        );
+                    }),
+            };
+
+            // Cache-busted: the fixture is regenerated whenever the reference
+            // script is re-run, and a stale copy would silently pass.
+            const fixture = await (
+                await fetch("fixtures/mmp_delaney.json?t=" + Date.now(), { cache: "no-store" })
+            ).json();
+
+            const t0 = performance.now();
+            const pairs = WISP.mmpdb.run(fixture.records, chem, {
+                fragment: { numCuts: 1 },
+                index: { maxVariableRatio: 0.2 },
+            });
+            const elapsed = performance.now() - t0;
+
+            const key = (p) => [p.id1, p.id2, p.transformation, p.constant].join("|");
+            // mmpdb's row order within a constant group is reproduced, but the
+            // direction of a pair is an arbitrary convention; compare unordered.
+            const normKey = (p) => {
+                const forward = key(p);
+                const [a, b] = p.transformation.split(">>");
+                const reverse = [p.id2, p.id1, b + ">>" + a, p.constant].join("|");
+                return forward < reverse ? forward : reverse;
+            };
+
+            const expected = new Map(fixture.pairs.map((p) => [normKey(p), p]));
+            const actual = new Map(pairs.map((p) => [normKey(p), p]));
+
+            const missing = [];
+            for (const [k, p] of expected) if (!actual.has(k)) missing.push(p);
+            const extra = [];
+            for (const [k, p] of actual) if (!expected.has(k)) extra.push(p);
+            const matched = expected.size - missing.length;
+
+            window.__mmpParity = {
+                molecules: fixture.records.length,
+                expected: expected.size,
+                produced: actual.size,
+                matched,
+                missing: missing.slice(0, 40),
+                extra: extra.slice(0, 40),
+                missingCount: missing.length,
+                extraCount: extra.length,
+                elapsedMs: elapsed,
+            };
+
+            out.innerHTML = "";
+            const banner = document.createElement("div");
+            const perfect = missing.length === 0 && extra.length === 0;
+            banner.className = "summary " + (perfect ? "pass" : "fail");
+            banner.textContent = perfect
+                ? `exact match: ${matched}/${expected.size} pairs from ${fixture.records.length} molecules (${elapsed.toFixed(0)} ms)`
+                : `${matched}/${expected.size} matched · ${missing.length} missing · ${extra.length} extra (${elapsed.toFixed(0)} ms)`;
+            out.appendChild(banner);
+
+            function table(title, rows) {
+                if (!rows.length) return;
+                const h = document.createElement("h2");
+                h.textContent = title + " (" + rows.length + " shown)";
+                out.appendChild(h);
+                const t = document.createElement("table");
+                t.innerHTML = "<tr><th>id1</th><th>id2</th><th>transformation</th><th>constant</th></tr>";
+                for (const p of rows) {
+                    const tr = document.createElement("tr");
+                    for (const v of [p.id1, p.id2, p.transformation, p.constant]) {
+                        const td = document.createElement("td");
+                        td.textContent = v;
+                        tr.appendChild(td);
+                    }
+                    t.appendChild(tr);
+                }
+                out.appendChild(t);
+            }
+
+            table("missing — mmpdb found these, we did not", missing.slice(0, 25));
+            table("extra — we found these, mmpdb did not", extra.slice(0, 25));
+        })().catch((err) => {
+            document.getElementById("out").textContent = "FAILED: " + err + "\n" + (err && err.stack);
+            console.error(err);
+        });
+    </script>
+</body>
+
+</html>

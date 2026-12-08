@@ -24,6 +24,7 @@ importScripts("../shared/ingest.js");
 importScripts("../shared/molblock.js");
 importScripts("../shared/standardize.js");
 importScripts("../shared/features.js");
+importScripts("../shared/mmpdb.js");
 
 const WASM_URL = new URL("../../vendor/RDKit_minimal.wasm", self.location.href).href;
 const PREVIEW_ROWS = 12;
@@ -63,6 +64,17 @@ function withMol(input, fn) {
     }
 }
 
+/** Query molecules are reused across every molecule; parsing them is not free. */
+const qmolCache = new Map();
+function qmol(smarts) {
+    let q = qmolCache.get(smarts);
+    if (q === undefined) {
+        q = RDKit.get_qmol(smarts);
+        qmolCache.set(smarts, q);
+    }
+    return q;
+}
+
 /** Adapter handed to the shared modules so they never touch RDKit directly. */
 const chem = {
     withMol,
@@ -70,6 +82,29 @@ const chem = {
     heavyAtomCount: (smiles) => withMol(smiles, (m) => m.get_num_atoms()),
     smilesToMolblock: (smiles) => withMol(smiles, (m) => m.get_molblock()),
     molblockToSmiles: (molblock) => withMol(molblock, (m) => m.get_smiles()),
+
+    /** RDKit.js returns "{}" rather than "[]" when nothing matches. */
+    matchSmarts: (input, smarts) =>
+        withMol(input, (m) => {
+            const q = qmol(smarts);
+            if (!q) return [];
+            try {
+                const parsed = JSON.parse(m.get_substruct_matches(q));
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (err) {
+                return [];
+            }
+        }) || [],
+
+    /** [[atomIndex, "(?)" | "(R)" | "(S)"], ...] */
+    stereoTags: (input) =>
+        withMol(input, (m) => {
+            try {
+                return JSON.parse(m.get_stereo_tags()).CIP_atoms || [];
+            } catch (err) {
+                return [];
+            }
+        }) || [],
 };
 
 const featureSet = WISP.features.make(chem);
@@ -341,30 +376,38 @@ async function runJob(id, payload) {
     log(id, `${heatmaps.length} heatmap(s) will be rendered on demand`);
     log(id, ended(stages[3]));
 
-    // ---- stage 5: MMPs (MOCK pairing, real target differences)
+    // ---- stage 5: MMPs (REAL — src/shared/mmpdb.js)
     report(id, stages[4], 0.8);
     log(id, `Starting step: ${stages[4]}`);
-    await sleep(180);
-    const RULES = [
-        "[*:1]H>>[*:1]C", "[*:1]H>>[*:1]F", "[*:1]H>>[*:1]Cl", "[*:1]C>>[*:1]CC",
-        "[*:1]OC>>[*:1]O", "[*:1]F>>[*:1]Cl", "[*:1]H>>[*:1]O", "[*:1]C>>[*:1]N",
-        "[*:1]Br>>[*:1]Cl", "[*:1]H>>[*:1]C#N", "[*:1]CC>>[*:1]C(F)(F)F", "[*:1]N>>[*:1]NC",
-    ];
-    const nPairs = Math.min(400, Math.max(8, Math.floor(mols.length * 0.6)));
-    const mmpOverview = [];
-    for (let i = 0; i < nPairs; i++) {
-        const a = mols[Math.floor(rng() * mols.length)];
-        const b = mols[Math.floor(rng() * mols.length)];
-        if (a.id === b.id) continue;
-        mmpOverview.push({
-            rule: RULES[Math.floor(rng() * RULES.length)],
+    const mmpStart = Date.now();
+
+    const allPairs = WISP.mmpdb.run(
+        mols.map((m) => ({ id: m.id, smiles: m.smiles })),
+        chem,
+        { fragment: { numCuts: 1 }, index: { maxVariableRatio: 0.2 } },
+        (done, total) => report(id, stages[4], 0.8 + 0.08 * (done / Math.max(1, total)))
+    );
+
+    // create_MMPs.py keeps one row per compound pair: the largest constant,
+    // i.e. the smallest transformation.
+    const pairs = WISP.mmpdb.keepLargestConstant(allPairs, chem);
+    log(
+        id,
+        `${allPairs.length} pair(s) from mmpdb; ` +
+            `${pairs.length} after keeping the largest constant per compound pair ` +
+            `(${((Date.now() - mmpStart) / 1000).toFixed(2)}s)`
+    );
+
+    const targetById = new Map(mols.map((m) => [m.id, m.target]));
+    const mmpOverview = pairs
+        .map((p) => ({
+            rule: p.transformation,
             // Sign convention of the Python MMP overview endpoint: target_2 - target_1.
-            targetDiff: b.target - a.target,
-            smiles1: a.smiles,
-            smiles2: b.smiles,
-        });
-    }
-    log(id, `${mmpOverview.length} pair(s) (MOCK)`);
+            targetDiff: targetById.get(p.id2) - targetById.get(p.id1),
+            smiles1: p.smiles1,
+            smiles2: p.smiles2,
+        }))
+        .filter((row) => Number.isFinite(row.targetDiff));
     log(id, ended(stages[4]));
 
     // ---- stage 6: predict on MMPs (MOCK)
@@ -392,7 +435,7 @@ async function runJob(id, payload) {
     const wispSummary = {
         taskType,
         nMolecules: mols.length,
-        nPairs: mmpOverview.length,
+        nPairs: pairs.length,
         accuracy: {
             whole: { training: 0.5 + rng() * 0.4, test: 0.4 + rng() * 0.4 },
             fragment: { training: 0.5 + rng() * 0.4, test: 0.4 + rng() * 0.4 },
@@ -417,6 +460,7 @@ async function runJob(id, payload) {
         evaluation,
         heatmaps,
         mmpOverview,
+        mmpPairs: pairs,
         featureImportance,
         wispSummary,
     };

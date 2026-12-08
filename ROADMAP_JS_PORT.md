@@ -284,14 +284,53 @@ one shared colour frame across the dataset** (the deliberate workaround for rdki
 easy to drop by accident and it is the reason the gallery is comparable at all). Plus the
 colourbar legend, the `<2` atom skip, and the paginated gallery.
 
-### Phase 5 — MMP engine
-The largest new component. Single-cut fragmentation (acyclic single bonds, mmpdb's default
-cut-bond rules), canonical constant/variable fragment keys with attachment points, pairing
-molecules that share a constant, the `max_variable_ratio = 0.2` filter, the
-largest-constant-per-pair dedupe, and variable/constant atom index resolution — including the
-"prefer the match with exactly one external bond" rule and a guard for the case where no match
-qualifies (which currently raises in Python). Validate against `mmpdb` output on the bundled
-datasets.
+### Phase 5 — MMP engine ✅ generation done
+
+`app-js/src/shared/mmpdb.js` is a single-file port of the parts of
+[mmpdb](https://github.com/rdkit/mmpdb) WISP uses, targeting **mmpdb 2.1** (the pinned
+version), with no WebAssembly beyond RDKit.js itself.
+
+Implemented: the default cut SMARTS and fragment options from `config.py`; single-cut
+fragmentation yielding both constant/variable assignments as `make_single_cut` does;
+**up-enumeration** of stereocentres the cut creates; hydrogen substitution by the mechanism
+mmpdb actually uses (matching a constant's with-H form against whole molecules); the
+`max_variable_ratio` filter; constant-group pairing with mmpdb's row order; and the
+largest-constant-per-compound-pair rule from `create_MMPs.py`.
+
+Bonds are cut by editing the molblock, since RDKit.js exposes no `RWMol` — the Phase 2
+`molblock.js` layer pays for itself here.
+
+**Parity against the real mmpdb CLI** (`app-js/tests/mmp-parity.html`, 405 WISP-standardized
+molecules from `examples/delaney-processed.csv` plus hand-picked cases):
+
+| | |
+|---|---|
+| pairs produced | **163 / 163 exact** |
+| missing | 0 |
+| extra | 0 |
+| time | 1.9 s |
+
+Two things the parity run caught that reading the source had not:
+
+- **A cut can create a stereocentre the molecule did not have.** Removing one methyl of an
+  isopropyl makes the attached carbon chiral, and mmpdb enumerates both configurations. The
+  first implementation assumed achiral input meant achiral output and lost two pairs. RDKit.js
+  cannot set a chiral tag, so each configuration is produced by marking a bond from the centre
+  as a wedge and then a hash, against coordinates inherited from the parent.
+- **Hydrogen substitutions are not per-atom fragmentations.** `get_hydrogen_fragmentations` is
+  only used by mmpdb's `predict`/`transform` commands. `index` instead stores each constant's
+  with-H form and matches it against whole molecules — which is also what makes the
+  up-enumerated chiral constants pair correctly.
+
+Also worth recording: **RDKit.js returns `"{}"`, not `"[]"`, when a substructure query has no
+matches**, so a bare `|| []` is not enough.
+
+In the pipeline on all 1109 delaney molecules: 1045 pairs in 3.65 s, 944 after the
+largest-constant rule, and the MMP Overview chart now shows 110 real transformation rules.
+
+Still to do in this area, needed by Phase 6: variable/constant atom index resolution
+(`get_indices.py`) — the "prefer the match with exactly one external bond" rule, plus a guard
+for the case where no match qualifies, which currently raises in Python.
 
 ### Phase 6 — WISP analytics
 All Δ-quantities and r² values, sign-agreement accuracy, the both-in-train / both-in-test pair
