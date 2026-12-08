@@ -305,13 +305,62 @@ the VSA families — and of those we only have `CrippenMR` and `Chi1v`. Our mode
 `NumHeavyAtoms` (0.86) as the dominant feature, which is chemically reasonable for solubility
 but is a different model.
 
-So the port reaches the same conclusion with a weaker fit. **The concrete lever for closing the
-gap is implementing the missing descriptors** — the `fr_*` SMARTS counts, the VSA families,
-`BertzCT`, partial charges — all of which are reachable through `get_qmol` +
-`get_substruct_matches` and plain graph work. That is the single highest-value follow-up.
+So the port reached the same conclusion with a weaker fit — until the descriptors were ported.
 
-Training is ~20x faster than Python here, though that comparison flatters us: Python searched a
-larger feature block.
+### Phase 3b — closing the descriptor gap ✅ done
+
+`app-js/src/shared/descriptors.js`, with the exact tables extracted from the installed RDKit
+into a generated `descriptor_data.js` (85 fragment SMARTS, 110 Crippen patterns, VSA bin
+boundaries, Bondi radii) rather than retyped.
+
+**178 of RDKit's 217 descriptors implemented; 176 match exactly** on 128 molecules
+(`app-js/tests/descriptor-parity.html`):
+
+| Group | Count | Status |
+|---|---|---|
+| `fr_*` fragment counts | 85 | exact |
+| `SlogP_VSA`, `SMR_VSA` | 22 | exact except 2 (below) |
+| `EState_VSA`, `VSA_EState` | 21 | exact |
+| `Chi0-4` n and v | 12 | exact, **computed here rather than taken from RDKit.js** |
+| EState extremes, weights, counts | ~15 | exact |
+| taken natively from RDKit.js | 43 | exact |
+| **not implemented** | **39** | BCUT2D (8), PEOE_VSA (14) and the 4 partial charges — all needing Gasteiger charges, whose parameter table is compiled into RDKit's C++ and is in no data file we can extract; plus `Ipc`, `AvgIpc`, `qed`, `SPS`, `FpDensity*` |
+
+**Effect on the model**, same 1128-molecule delaney set:
+
+| | 43 descriptors | 178 descriptors | Python (~210) |
+|---|---|---|---|
+| cross-validated MAE | 0.663 | **0.535** | 0.466 |
+| test r² | 0.849 | **0.896** | 0.916 |
+| test MAE | 0.576 | **0.508** | 0.444 |
+
+Most of the remaining difference is plausibly the Gasteiger-dependent group: `MaxAbsPartialCharge`
+was Python's third most important feature.
+
+Four findings worth recording, three of them in RDKit.js rather than in this port:
+
+- **`chi2n` and `chi2v` are wrong in RDKit.js** — they return 0 for almost every molecule. The
+  Chi family is therefore computed here instead, which is checkable because orders 0, 1, 3 and 4
+  agree with RDKit.js and order 2 agrees with Python.
+- **`get_descriptors()` rounds to about six significant figures**, so the 43 native values carry
+  ~1e-5 of error before any of our code runs. The parity threshold is set at 2e-5 for that
+  reason, which still cleanly separates rounding from real differences.
+- **`get_substruct_matches` cannot disable uniquify** — it takes no options. Python's Crippen
+  assignment uses `uniquify=False` so a symmetric pattern offers both orientations; we see one.
+  Measured cost: `SMR_VSA7` and `SMR_VSA9` differ on 1 molecule in 128 (an alkyne).
+- Porting `_pyLabuteHelper` turned up two of my own bugs that the parity run caught at once: an
+  operator-precedence slip (`Rj*Rj - (Ri-dij)**2/dij` divides only the squared term) and a
+  hydrogen loop that ran once per implicit hydrogen instead of once per atom.
+
+Deriving RDKit's Chi path rule took three iterations against the reference, and the rule is not
+obvious: paths are enumerated over **bonds**, a path may close back onto an atom it already
+visited — and that atom need not be the start — but the repeated atom is counted once *only*
+when it is the start. Cyclopropane, cyclobutane, benzene and a phenyl epoxide each pin down a
+different part of it, and all four are now unit tests.
+
+Descriptor computation costs ~1.5 ms per molecule. The first wiring attempt took 12.6 ms because
+the worker's adapter re-parsed the structure for every one of the ~195 SMARTS queries; the
+adapter now caches the most recent molecule.
 
 ### Phase 4 — Attributions and heatmaps
 The mutation-based atom attributor via the verified molblock rewrite: 12 organic symbols,

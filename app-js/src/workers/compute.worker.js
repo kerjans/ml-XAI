@@ -23,6 +23,8 @@ importScripts("../shared/protocol.js");
 importScripts("../shared/ingest.js");
 importScripts("../shared/molblock.js");
 importScripts("../shared/standardize.js");
+importScripts("../shared/descriptor_data.js");
+importScripts("../shared/descriptors.js");
 importScripts("../shared/features.js");
 importScripts("../shared/mmpdb.js");
 importScripts("../shared/ml.js");
@@ -51,18 +53,40 @@ initRDKitModule({ locateFile: () => WASM_URL })
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Run `fn` with a parsed mol, always freeing it. */
+/*
+ * Parsed molecules are cached one deep.
+ *
+ * The descriptor block runs ~195 SMARTS queries per molecule, and each one
+ * used to re-parse the structure: 216k parses for a 1109-molecule dataset,
+ * which measured 14 seconds. Holding the most recent molecule turns that into
+ * one parse per molecule.
+ */
+let cachedKey = null;
+let cachedMol = null;
+
+function releaseCached() {
+    if (cachedMol && cachedMol.delete) cachedMol.delete();
+    cachedKey = null;
+    cachedMol = null;
+}
+
+/** Run `fn` with a parsed mol. The molecule stays cached for the next call. */
 function withMol(input, fn) {
     if (!RDKit || !input) return null;
-    let mol = null;
     try {
-        mol = RDKit.get_mol(input);
-        if (!mol || !mol.is_valid()) return null;
-        return fn(mol);
+        if (cachedKey !== input) {
+            releaseCached();
+            const mol = RDKit.get_mol(input);
+            if (!mol || !mol.is_valid()) {
+                if (mol && mol.delete) mol.delete();
+                return null;
+            }
+            cachedKey = input;
+            cachedMol = mol;
+        }
+        return fn(cachedMol);
     } catch (err) {
         return null;
-    } finally {
-        if (mol && mol.delete) mol.delete();
     }
 }
 
@@ -84,6 +108,16 @@ const chem = {
     heavyAtomCount: (smiles) => withMol(smiles, (m) => m.get_num_atoms()),
     smilesToMolblock: (smiles) => withMol(smiles, (m) => m.get_molblock()),
     molblockToSmiles: (molblock) => withMol(molblock, (m) => m.get_smiles()),
+
+    /** Parsed CommonChem graph, used by the descriptor implementations. */
+    molJson: (input) =>
+        withMol(input, (m) => {
+            try {
+                return JSON.parse(m.get_json());
+            } catch (err) {
+                return null;
+            }
+        }),
 
     /** RDKit.js returns "{}" rather than "[]" when nothing matches. */
     matchSmarts: (input, smarts) =>
@@ -581,7 +615,7 @@ async function runJob(id, payload) {
     };
 
     report(id, "done", 1);
-    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s (model and MMPs still mock)`);
+    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s (atom attributions still mock)`);
 
     return {
         mock: true,

@@ -81,16 +81,38 @@
             return bits ? bitStringToArray(bits) : null;
         }
 
-        /** @param {string} smiles */
+        /**
+         * The descriptor block.
+         *
+         * When `WISP.descriptors` is loaded this is the full ported set — 178
+         * descriptors matching RDKit, rather than the 43 RDKit.js exposes
+         * directly. It falls back to the native set if the module is absent.
+         *
+         * @param {string} smiles
+         */
         function descriptors(smiles) {
-            const raw = chem.withMol(smiles, (mol) => mol.get_descriptors());
-            if (!raw) return null;
+            let parsed = null;
 
-            let parsed;
-            try {
-                parsed = JSON.parse(raw);
-            } catch (err) {
-                return null;
+            if (WISP.descriptors && chem.molJson) {
+                parsed = WISP.descriptors.compute(smiles, chem, {
+                    native: chem.withMol(smiles, (mol) => {
+                        try {
+                            return JSON.parse(mol.get_descriptors());
+                        } catch (err) {
+                            return null;
+                        }
+                    }),
+                });
+            }
+
+            if (!parsed) {
+                const raw = chem.withMol(smiles, (mol) => mol.get_descriptors());
+                if (!raw) return null;
+                try {
+                    parsed = JSON.parse(raw);
+                } catch (err) {
+                    return null;
+                }
             }
 
             if (!descriptorKeys) descriptorKeys = Object.keys(parsed).sort();

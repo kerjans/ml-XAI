@@ -80,6 +80,10 @@ Deployment is a plain file copy — there is no build artifact to produce.
   to one row, a group that disagrees is dropped entirely.
 - **Feature blocks** (`src/shared/features.js`): Morgan 2048/r2, RDK
   `maxPath=7`, MACCS 167, and the descriptor block.
+- **Descriptors** (`src/shared/descriptors.js`): 178 of RDKit's 217
+  `descList` descriptors, 176 of them matching RDKit exactly — the 85
+  `fr_*` fragment counts, the SlogP/SMR/EState VSA families, the Chi
+  connectivity indices and the EState extremes. RDKit.js alone exposes 43.
 - **Matched molecular pairs** (`src/shared/mmpdb.js`): a single-file port of
   mmpdb 2.1's single-cut fragmentation and indexing, including stereocentre
   up-enumeration and hydrogen substitution. Verified to produce **exactly** the
@@ -117,6 +121,10 @@ make serve_js   # or: cd app-js && python3 -m http.server 8000
 - <http://localhost:8000/tests/mmp-parity.html> — **mmpdb parity**. Compares
   `mmpdb.js` against output from the real `mmpdb 2.1` CLI. Currently 163/163
   with no missing and no extra pairs. Results land on `window.__mmpParity`.
+- <http://localhost:8000/tests/descriptor-parity.html> — **descriptor
+  parity**. Checks all 178 implemented descriptors against Python's
+  `Descriptors.descList`, value by value. Currently 176 exact. Results land
+  on `window.__descParity`.
 - <http://localhost:8000/tests/bench-models.html> — model backend benchmark
   (Pyodide vs hand-written JS). The only page that touches a CDN.
 
@@ -128,6 +136,18 @@ PYTHONPATH=$PWD python app-js/tests/fixtures/make_reference.py
 
 ```bash
 PATH="$HOME/micromamba/envs/wisp/bin:$PATH" PYTHONPATH=$PWD python app-js/tests/fixtures/make_mmp_reference.py
+```
+
+```bash
+PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_reference.py
+```
+
+The descriptor *tables* (fragment SMARTS, Crippen patterns, VSA bins, Bondi
+radii) are generated too, and `src/shared/descriptor_data.js` should never be
+hand-edited:
+
+```bash
+PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_data.py
 ```
 
 ## Layout
@@ -154,6 +174,8 @@ src/
   shared/standardize.js standardization subset + duplicate filtering
   shared/features.js    Morgan / RDK / MACCS / descriptor blocks
   shared/mmpdb.js       matched molecular pairs: all of mmpdb, in one file
+  shared/descriptors.js RDKit's descList, ported
+  shared/descriptor_data.js  GENERATED tables; do not edit
   chem/rdkit.js         RDKit loader + depiction helper (main thread)
   state/db.js           IndexedDB wrapper, replaces the per-job working_dir
   state/jobs.js         job model
