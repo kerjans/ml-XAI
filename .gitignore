@@ -4,3 +4,6 @@ tmp.jpg
 *.DS_STORE
 WISP/app/input.csv
 WISP/app/working_dir
+
+# Claude Code local tooling config
+.claude/

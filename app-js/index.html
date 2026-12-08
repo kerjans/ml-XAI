@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Molecular XAI — WISP</title>
+    <link rel="icon" type="image/svg+xml" sizes="21x21" href="assets/favicon.svg">
+    <link rel="stylesheet" href="styles.css">
+
+    <!--
+      No build step, no package manager, no CDN at runtime.
+
+      Both dependencies are vendored as plain files under vendor/ (see
+      vendor/VENDOR.md for versions and checksums):
+
+        d3.v7.min.js      classic script -> global `d3`
+        RDKit_minimal.js  Emscripten UMD -> global `initRDKitModule`
+
+      The compute worker loads the same two files with importScripts().
+    -->
+    <script src="vendor/d3.v7.min.js"></script>
+    <script src="vendor/RDKit_minimal.js"></script>
+
+    <!-- Shared worker protocol: a classic script so the worker can load the
+         very same file with importScripts(). Must precede src/main.js. -->
+    <script src="src/shared/protocol.js"></script>
+
+    <script type="module" src="src/main.js"></script>
+</head>
+
+<body>
+    <div class="container">
+        <div class="inner-div">
+
+            <!-- Collapsed sidebar -->
+            <div class="left-column-min" id="left-column-min">
+                <div class="logo-min" aria-hidden="true">WISP</div>
+                <button type="button" class="collapsible" title="Expand sidebar"><span>+</span></button>
+            </div>
+
+            <!-- Expanded sidebar -->
+            <div class="left-column-ext" id="left-column-ext">
+                <div class="logo">
+                    <span class="logo-mark">WISP</span>
+                    <span class="logo-sub">Molecular XAI</span>
+                </div>
+
+                <div class="input-group">
+                    <label for="file-button">Upload SDF/CSV
+                        <span class="tooltip">&#8505;<span class="tooltip-text">Drop a CSV or SDF file, or click to
+                                choose one. Nothing is uploaded — the file is read inside your
+                                browser.</span></span>
+                    </label>
+                    <div id="datasetSetting" class="fileDrop">
+                        <button type="button" id="file-button">Drop SDF/CSV here &darr;</button>
+                    </div>
+                    <p class="file-status" id="file-status"></p>
+                </div>
+
+                <div class="input-group">
+                    <label for="name-column">Job Name
+                        <span class="tooltip">&#8505;<span class="tooltip-text">A name for this run.</span></span>
+                    </label>
+                    <input type="text" id="name-column" placeholder="Enter name">
+                </div>
+
+                <div class="input-group">
+                    <label for="id-column">ID Column (optional)
+                        <span class="tooltip">&#8505;<span class="tooltip-text">Column holding unique identifiers.
+                                Row indices are used if left blank.</span></span>
+                    </label>
+                    <select id="id-column"></select>
+                </div>
+
+                <div class="input-group">
+                    <label for="smiles-column">SMILES Column
+                        <span class="tooltip">&#8505;<span class="tooltip-text">Column holding SMILES strings.
+                                Candidates are found by parsing sample values with RDKit.</span></span>
+                    </label>
+                    <select id="smiles-column"></select>
+                </div>
+
+                <div class="input-group">
+                    <label for="target-column">Target Column
+                        <span class="tooltip">&#8505;<span class="tooltip-text">Column holding the property to
+                                model. Exactly two distinct values means classification.</span></span>
+                    </label>
+                    <select id="target-column"></select>
+                </div>
+
+                <label class="checkbox-row" for="skip_aa">Skip Atom Attributions
+                    <input type="checkbox" id="skip_aa">
+                </label>
+
+                <button id="submit-button" class="primary-button" disabled>Submit</button>
+
+                <div class="sidebar-foot" id="engine-status">starting…</div>
+
+                <button type="button" class="collapsible" title="Collapse sidebar"><span>+</span></button>
+            </div>
+
+            <!-- Results -->
+            <div class="right-column">
+                <div class="tab-bar" id="tab-bar">
+                    <button class="collapsiblex" data-panel="panel-jobs">Jobs</button>
+                    <button class="collapsiblex" data-panel="panel-models">Models</button>
+                    <button class="collapsiblex" data-panel="panel-mmp">MMP Overview</button>
+                    <button class="collapsiblex" data-panel="panel-heatmaps">Atom Contributions</button>
+                    <button class="collapsiblex" data-panel="panel-importance">Feature Importance</button>
+                    <button class="collapsiblex" data-panel="panel-evaluation">Evaluation</button>
+                    <button class="collapsiblex" data-panel="panel-wisp">WISP</button>
+                </div>
+
+                <div class="panel-host" id="panel-host">
+                    <div class="panel" id="panel-jobs">
+                        <p class="panel-title">Select Job</p>
+                        <div id="job-list"></div>
+                        <button id="refresh-jobs" class="primary-button spaced">Refresh Job List</button>
+                    </div>
+
+                    <div class="panel" id="panel-models"></div>
+
+                    <div class="panel" id="panel-mmp">
+                        <div class="chart-container">
+                            <svg width="700" height="300" id="mmp-overview"></svg>
+                        </div>
+                    </div>
+
+                    <div class="panel" id="panel-heatmaps"></div>
+                    <div class="panel" id="panel-importance"></div>
+                    <div class="panel" id="panel-evaluation"></div>
+                    <div class="panel" id="panel-wisp"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="tooltip"></div>
+
+    <div id="overlay">
+        <div id="overlayText"></div>
+    </div>
+</body>
+
+</html>

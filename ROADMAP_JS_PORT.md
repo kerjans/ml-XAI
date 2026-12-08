@@ -75,8 +75,23 @@ Decisions behind this shape:
   vector; the molecule heatmap needs a smooth scalar field behind the structure, which is a
   Canvas job (§4.6).
 
-Build: Vite + TypeScript, no UI framework initially — the existing shell is seven tabs and a
-sidebar, and the current CSS can be carried over nearly as-is.
+**No toolchain.** There is no Node, no npm, no bundler and no transpiler anywhere in this
+project — plain ES modules and plain JavaScript (with JSDoc annotations for editor type
+checking), served as static files. RDKit.js and D3 are **vendored into the repository** with
+recorded checksums rather than fetched from a CDN at runtime, so the dependency set is pinned,
+auditable and works offline. No UI framework either: the shell is seven tabs and a sidebar, and
+the existing CSS carries over nearly as-is.
+
+Two consequences worth knowing:
+
+- The compute worker is a **classic** worker, not an ES module worker, because `importScripts`
+  is the only way to load the vendored Emscripten/UMD builds. The worker message contract lives
+  in `src/shared/protocol.js`, a classic script that `index.html` loads with a `<script>` tag
+  and the worker loads with `importScripts` — one file, both sides, no build step to keep them
+  in sync.
+- ES modules, Web Workers and WebAssembly cannot be loaded from a `file://` URL, so the
+  directory must be served over HTTP. `make serve_js` uses Python's `http.server`; any static
+  file server works. Deployment is a plain file copy.
 
 ---
 
@@ -134,11 +149,31 @@ Phases are ordered so that something runnable exists early and each phase is ind
 testable. Phases 1–6 reach parity with the **deployed** app; phase 8 covers the `[full]`
 library features.
 
-### Phase 0 — Scaffolding
-Vite + TS project, worker pool harness, RDKit.js loading in both UI and workers, IndexedDB
-schema (datasets / jobs / artifacts), job model (`<timestamp>__<uuid>`, name, status,
-captured log), and the app shell: port `site.html` + `style.css`, the collapsible sidebar, the
-seven tabs, the log/err modal. Mock compute so the UI is navigable before any science exists.
+### Phase 0 — Scaffolding ✅ done
+
+Lives in [app-js/](app-js/). Buildless project layout, vendored dependencies, worker pool with
+one RDKit instance per worker, IndexedDB schema (datasets / jobs / artifacts), the job model
+(`<timestamp>__<hex>`, name, status, captured stdout/stderr, progress), and the app shell
+ported from `site.html` + `style.css` — collapsible sidebar, seven tabs, log/err modal.
+
+Verified in a browser end to end on `examples/delaney-processed.csv` (1128 rows):
+
+- Boots with `RDKit 2025.03.4 · 4 worker(s)`, no console errors.
+- **Column inference is real**, not mocked: of the 10 columns, `smiles` was the only one
+  detected as molecules, and the target defaulted correctly to the last numeric column.
+- A job runs through all six stages, logs 22 lines, persists to IndexedDB, and reloads.
+- All seven panels render: Models table, parity scatter (226 points), importance bars,
+  WISP stat cards, MMP ridgeline (12 densities, 400 jittered points with molecule-pair
+  tooltips), and the heatmap gallery (16 per page, 71 pages, shared colour bar).
+- **`get_svg_with_highlights` is confirmed working** with
+  `{atoms, highlightAtomColors, highlightRadius, width, height}` — 3 coloured ellipses versus 0
+  in a plain depiction. Per-atom colouring needs no custom WASM build, which further supports
+  the decision in §5.1.
+
+The pipeline itself is a **mock**: `runJob` walks the real stage list and reads the real
+molecules and atom counts, then fabricates the numbers. Every panel showing fabricated output
+carries a banner saying so, so no mock value can be mistaken for a result. Phases 2–6 replace
+the stage bodies one at a time.
 
 ### Phase 1 — Data in
 CSV parsing with the same delimiter sniffing order (`,` → `\t` → `;`); SDF parsing (split on
