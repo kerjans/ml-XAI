@@ -1,0 +1,333 @@
+# Roadmap — porting WISP to a single JavaScript application
+
+Branch: **`js-port`**
+
+## 1. What we are doing
+
+WISP today is a **hybrid**: a Python library (RDKit, scikit-learn, Chemprop, SHAP, `mmpdb`,
+matplotlib) wrapped in a Tornado web server, with a thin browser front-end that is mostly a
+viewer for PNGs the server rendered. The browser already does two things natively — the MMP
+ridgeline plot in D3 and live molecule rendering with RDKit.js — and everything else is a
+round trip to Python.
+
+**The goal of this branch is to collapse that hybrid into one client-side JavaScript
+application**: upload a dataset, auto-train a model, compute explanations, evaluate them
+against matched molecular pairs, and draw every result — all in the browser, with no Python
+server in the loop.
+
+Stack: **TypeScript + D3.js + RDKit.js (WebAssembly)**. Additional WebAssembly is on the table
+if it turns out to be necessary, but the working assumption — supported by the capability audit
+in §3 — is that we can do this with JS/TS on top of the stock RDKit.js build.
+
+### Why it is worth doing
+
+- **Zero install, zero server.** The current public deployment needs a host, a CAPTCHA, a
+  cookie session, and a 4-worker process pool. A static bundle needs none of that.
+- **Data never leaves the machine.** Chemical structures are often confidential; this removes
+  the upload entirely, which is a stronger guarantee than any privacy policy.
+- **The results become interactive.** Today's heatmaps and parity plots are 300 dpi PNGs. As
+  SVG/Canvas they get hover, zoom, linked selection, and "click a point in the parity plot to
+  see that molecular pair" — which is what the method is actually for.
+- **One language, one build.** No duplicated tab/route wiring between `app.py`, `site.html`,
+  and `ui.js`.
+
+### Non-goals
+
+- Not a rewrite of the science. The algorithms are fixed; see
+  [FEATURES_TO_PORT.md](FEATURES_TO_PORT.md) for the specification we are implementing against.
+- Not bit-for-bit numerical reproduction of scikit-learn. See the fidelity policy in §6.
+- Not a replacement for the Python library as a *library*. The notebooks and the paper
+  reproduction stay on Python; this is the application.
+
+---
+
+## 2. Target architecture
+
+```
+┌─ UI thread ─────────────────────────────┐
+│  app shell, tabs, D3 charts             │
+│  RDKit.js (depiction only)              │
+│  IndexedDB  ← jobs, artifacts, datasets │
+└────────────┬────────────────────────────┘
+             │ structured-clone messages
+┌────────────▼────── Worker pool ─────────┐
+│  RDKit.js (WASM) per worker             │
+│  featurize · train · attribute · MMP    │
+└─────────────────────────────────────────┘
+```
+
+Decisions behind this shape:
+
+- **Workers, not the main thread.** Atom attribution is ~58 000 model predictions for a
+  400-molecule dataset (measured, §7). That must not block the UI, and it parallelizes
+  perfectly over molecules — the Python code already chunks it 256 at a time.
+- **One RDKit.js instance per worker.** The WASM module is ~6.9 MB; it is instantiated once per
+  worker and reused.
+- **IndexedDB replaces the per-job `working_dir`.** The current app already keeps the *job list*
+  in `localStorage` and stores artifacts server-side; we keep the same mental model (a job is a
+  named, dated, re-openable result set) and move the artifacts into IndexedDB. `localStorage` is
+  too small for heatmaps and too lossy to rely on.
+- **The message protocol mirrors today's HTTP handlers** (`guessColumns`, `submitJob`,
+  `jobStatus`, `heatMaps`, `mmpOverview`, `modelPerf`, `featureImportance`). Keeping that seam
+  means the UI port and the compute port can proceed independently, and a server-backed mode
+  stays possible if we ever want it for very large datasets.
+- **Charts are SVG via D3, heatmaps are Canvas.** Scatter/histogram/violin/ridgeline are
+  vector; the molecule heatmap needs a smooth scalar field behind the structure, which is a
+  Canvas job (§4.6).
+
+Build: Vite + TypeScript, no UI framework initially — the existing shell is seven tabs and a
+sidebar, and the current CSS can be carried over nearly as-is.
+
+---
+
+## 3. Capability audit — what RDKit.js actually gives us
+
+**This was measured, not assumed.** `@rdkit/rdkit@2025.3.4-1.0.0` was loaded in a browser and
+its API probed directly. Two things are worth recording because both contradict the obvious
+expectation:
+
+- The package's shipped `dist/index.d.ts` is **incomplete**. It documents only
+  `get_morgan_fp` and `get_pattern_fp`, but the WASM in the same package also exports
+  `get_maccs_fp`, `get_rdkit_fp`, `get_atom_pair_fp` and `get_topological_torsion_fp`. Trust the
+  runtime, not the types.
+- There is **no `RWMol`**, so atoms cannot be edited through the API — which is exactly what
+  WISP's primary attribution method needs. A molblock round-trip works and is verified below.
+
+### 3.1 Available and sufficient
+
+| Need | API | Verified result |
+|---|---|---|
+| Parse SMILES / molblock, canonical SMILES | `get_mol`, `get_smiles` | ✓ |
+| Parse without sanitizing | `get_mol(smi, '{"sanitize":false}')` | ✓ |
+| Morgan 2048 bit, radius 2 | `get_morgan_fp('{"radius":2,"nBits":2048}')` | ✓ 2048 bits |
+| RDK path FP, `maxPath=7` | `get_rdkit_fp('{"maxPath":7,"nBits":2048}')` | ✓ 2048 bits; **`maxPath` is honoured** (26 on-bits at 7 vs 8 at 2) |
+| MACCS keys | `get_maccs_fp()` | ✓ **167 bits** — matches RDKit Python |
+| SMARTS substructure matching | `get_qmol` + `get_substruct_matches` | ✓ returns `{atoms:[…], bonds:[…]}` — gives us the external-bond test MMP index resolution needs |
+| Molecular graph access | `get_json()` (CommonChem), `get_num_atoms/bonds`, `get_frags` | ✓ compact `{atoms:[{impHs}], bonds:[{atoms:[i,j]}]}` with a `defaults` block |
+| Depiction with per-atom highlights | `get_svg_with_highlights`, `draw_to_canvas_with_highlights` | ✓ |
+| 2D coordinates | `get_molblock` / `set_new_coords` | ✓ |
+| H handling | `add_hs`, `remove_hs` | ✓ |
+
+**Atom mutation, verified working.** `CCO` → rewrite the element symbol at columns 31–34 of the
+V2000 atom block → re-parse → `CCN`. An invalid mutation (aromatic ring C → F) returns
+**`null`** rather than throwing, which maps cleanly onto the Python code's
+`try/except → skip` behaviour. This is the key enabler for §4.5.
+
+### 3.2 Missing — and the plan for each
+
+| Gap | Impact | Plan |
+|---|---|---|
+| **Descriptor block.** `get_descriptors()` returns **43** descriptors; Python uses all of `Chem.Descriptors.descList` (~210). | The `fast_run` path the web app uses selects between `RDK_Fingerprint` and this block, and the feature-importance plot is labelled with its names. In our test run the descriptor block **won** (r² 0.89, top feature `MolLogP`). A 43-wide block is a materially different feature set. | Start with the 43. Add the handful that matter most (`MolLogP`/`MolMR` are present as `CrippenClogP`/`CrippenMR`; `BertzCT`, `qed`, the `PEOE_VSA`/`SlogP_VSA` families are not) in TS over the `get_json` graph, driven by what actually ranks in parity testing. **Document the difference rather than hide it.** |
+| **MolStandardize.** No `ChargeParent`, `Normalizer`, `Reionizer`, `MetalDisconnector`, `TautomerEnumerator` — confirmed absent from the module. | Standardization is step 3 of the pipeline and changes `smiles_std`, hence duplicate filtering, hence the MMP database. | Implement the subset WISP configures: largest-fragment + neutralize, isotope stripping, stereo removal, a transform-table normalizer. **Canonical tautomerization is the hard part** — defer it behind a flag and measure how many molecules it changes. Fallback: a custom RDKit MinimalLib WASM build (§8, option B). |
+| **Morgan bit → atom info map.** `includeBitInfo` is accepted but ignored (returns the plain bit string). | Blocks SHAP attributions, which map per-bit SHAP values onto atoms via the bit-info map. | Reimplement ECFP/Morgan in TS over the `get_json` graph, recording `(bit → [(atom, radius)])`. The algorithm is well specified and we can validate bit-for-bit against `get_morgan_fp`. Only needed for the SHAP method, which is **disabled in the deployed app** — so it lands in a later phase. |
+| **`SimilarityMaps`.** Not exposed. | Heatmaps and the RDKit fingerprint-ablation attributor. | Heatmaps: render the Gaussian field ourselves on Canvas from molblock 2D coordinates (§4.6). Ablation attributor: reimplement per-atom fingerprint ablation on our own fingerprint code. |
+| **`mmpdb`.** External Python CLI; no JS equivalent exists. | The entire MMP half of WISP. | Implement single-cut fragmentation + indexing in TS (§4.7). This is the single largest new piece of work. |
+| **scikit-learn.** No models, no `HalvingRandomSearchCV`, no `StandardScaler`. | Model training. | Implement a small model zoo in TS (§4.4). |
+| **SHAP.** | SHAP attributions. | TreeSHAP over our own tree models, later phase. |
+| **Chemprop D-MPNN.** | The GNN option. | **Already disabled in the deployed app** (`use_GNN=False`). Treat as a stretch goal; see §8. |
+
+---
+
+## 4. Work breakdown
+
+Phases are ordered so that something runnable exists early and each phase is independently
+testable. Phases 1–6 reach parity with the **deployed** app; phase 8 covers the `[full]`
+library features.
+
+### Phase 0 — Scaffolding
+Vite + TS project, worker pool harness, RDKit.js loading in both UI and workers, IndexedDB
+schema (datasets / jobs / artifacts), job model (`<timestamp>__<uuid>`, name, status,
+captured log), and the app shell: port `site.html` + `style.css`, the collapsible sidebar, the
+seven tabs, the log/err modal. Mock compute so the UI is navigable before any science exists.
+
+### Phase 1 — Data in
+CSV parsing with the same delimiter sniffing order (`,` → `\t` → `;`); SDF parsing (split on
+`$$$$`, parse each block via `get_mol`, derive SMILES, drop failures); column inference
+reproducing `all_columns` / `all_smiles_columns` / `all_float_columns` and the `smi`-name and
+numeric-dtype defaults; the 5000-row cap with seeded sampling; job-name-from-filename. Add a
+dataset preview table — the current app has a `TODO` for exactly this.
+
+### Phase 2 — Chemistry core
+Standardizer subset + duplicate filtering (including the drop-the-whole-group-on-conflicting-targets
+rule); task-type detection; the four feature blocks (three via RDKit.js, descriptors as
+discussed); a graph utility layer over `get_json` (neighbours, rings, paths, heavy-atom counts)
+that later phases build on.
+
+### Phase 3 — ML core
+`StandardScaler`, pipeline, `KFold(5, shuffle, seed)`, the metric set (`r²` as squared Pearson,
+`R2` as `1 − RMSE_z²/RMSE_n²`, MAE, RMSE, max error, MSE; accuracy / weighted
+precision / recall / F1 / confusion matrix), a seeded PRNG, and the models the deployed path
+needs: **histogram gradient boosting** (regressor + classifier) and **random forest** (with the
+`ProbabilisticRandomForest` positive-class-probability behaviour, which everything downstream
+depends on). Randomized/halving hyperparameter search. Then: train/test split, model selection
+by minimum MAE, the `Grid-Search.csv` equivalent and the Models table, the parity plot /
+confusion matrix, and permutation importance with the top-10 violin plot.
+
+### Phase 4 — Attributions and heatmaps
+The mutation-based atom attributor via the verified molblock rewrite: 12 organic symbols,
+skip invalid mutations, batch-predict originals plus mutants, `mean(y_org − y_mut)` per atom,
+global-σ normalization, chunked across workers with progress reporting. Then heatmap rendering:
+the `#10384f` → white → `#9C0D38` diverging scale, the 70th-percentile `vmax` for regression and
+fixed `0.7` for classification, clipping, **and the per-molecule endpoint rescaling that keeps
+one shared colour frame across the dataset** (the deliberate workaround for rdkit#7937 — this is
+easy to drop by accident and it is the reason the gallery is comparable at all). Plus the
+colourbar legend, the `<2` atom skip, and the paginated gallery.
+
+### Phase 5 — MMP engine
+The largest new component. Single-cut fragmentation (acyclic single bonds, mmpdb's default
+cut-bond rules), canonical constant/variable fragment keys with attachment points, pairing
+molecules that share a constant, the `max_variable_ratio = 0.2` filter, the
+largest-constant-per-pair dedupe, and variable/constant atom index resolution — including the
+"prefer the match with exactly one external bond" rule and a guard for the case where no match
+qualifies (which currently raises in Python). Validate against `mmpdb` output on the bundled
+datasets.
+
+### Phase 6 — WISP analytics
+All Δ-quantities and r² values, sign-agreement accuracy, the both-in-train / both-in-test pair
+split, and the charts: Δpred-vs-Δattribution (whole and variable), Δreference-vs-Δattribution,
+constant-part histograms with σ in the legend, and the two headline WISP panels. The MMP
+ridgeline chart ports essentially unchanged from `ui.js` — **note its `target_diff` is
+`target_2 − target_1`, the opposite sign to `delta_target` elsewhere**; unify or label it.
+Guard empty and zero-variance groups (§6.3).
+
+### Phase 7 — Parity harness
+Golden fixtures generated by the Python env on the bundled datasets, plus a comparison runner
+with per-quantity tolerances. This is what lets us make the §6 fidelity claims honestly instead
+of asserting them.
+
+### Phase 8 — Stretch
+Morgan bit-info + TreeSHAP; the fingerprint-ablation attributor; the remaining
+model families; canonical tautomerization; a "bring your own model" replacement for the
+`input()` + `globals()` prompt; D-MPNN. Each is independently droppable.
+
+---
+
+## 5. Open decisions
+
+These shape the work and are worth settling early.
+
+1. **Stock RDKit.js + TS gap-fill, or a custom RDKit MinimalLib WASM build?**
+   A custom Emscripten build could expose MolStandardize, the bit-info map, and `RWMol`
+   directly, deleting three of the hardest items in §3.2 — at the cost of owning a C++/Emscripten
+   toolchain and a fork of `minilib.cpp`. **Recommendation: build phases 1–6 on the stock
+   package** (it is a plain npm dependency and it demonstrably covers the deployed path), and
+   revisit a custom build if standardization fidelity or SHAP turns out to be a blocker.
+2. **Fidelity target.** How close is close enough? Proposal in §6 — sign-level and
+   ranking-level agreement, not numerical identity.
+3. **Dataset ceiling in the browser.** Python caps at 5000 rows. Our measured budget (§7)
+   suggests a browser cap nearer **1000–2000** for a full run, with atom attribution the
+   binding constraint. Decide whether to lower the cap, make attribution opt-in (the
+   `skip_aa` checkbox already exists), or stream results per chunk.
+4. **Keep the GNN?** It is already off in production. Dropping it removes a very large
+   dependency; keeping it means TF.js/ONNX or hand-rolled autodiff.
+5. **Does the Python app stay?** Two options: retire the Tornado app once parity lands, or keep
+   it as the "large dataset / full method set" path and ship the JS app as the default. This
+   also decides whether CAPTCHA/login logic is deleted or preserved.
+
+---
+
+## 6. Fidelity policy
+
+An honest port cannot promise identical numbers, so let us be explicit about what we do
+promise.
+
+### 6.1 Expected to match closely
+Canonical SMILES, fingerprints (same RDKit code via WASM), substructure matches, MMP pair
+enumeration, and every *derived* quantity given the same inputs: Δsums, r², sign accuracy,
+colour scales.
+
+### 6.2 Expected to differ — and why that is acceptable
+- **Model fits.** Independent implementations of gradient boosting and random forests will not
+  match sklearn to the last digit, and the hyperparameter search is stochastic. Since model
+  selection is "lowest MAE wins", a different model may legitimately win on the same data.
+- **The descriptor block** is 43 wide instead of ~210 (§3.2), which changes both feature
+  importance labels and model selection.
+- **Standardization** covers a subset of transforms until tautomer canonicalization lands.
+- **Heatmap rendering** approximates RDKit's similarity-map contours with our own Gaussian
+  field.
+
+The claim we should be able to defend: **the port reaches the same scientific conclusions** —
+the same attribution signs, the same variable-vs-whole-molecule r² ordering, comparable MMP
+accuracy — on the bundled datasets. Phase 7 is how we check it.
+
+### 6.3 Bugs found in the Python version, to fix rather than reproduce
+- **Empty test-set MMP group → `ZeroDivisionError`.** Reproduced here: a 60-molecule run from
+  `examples/delaney-processed.csv` crashed in `plot_MMP_correlations` because no MMP had both
+  members in the test split. The port must guard empty, single-row, and zero-variance groups
+  (r² is undefined, not zero).
+- **`get_unmatched_atom_indices_from_mol`** can leave `best_match = None` and then call
+  `set.update(None)` when several substructure matches exist but none has exactly one external
+  bond.
+- **Filename collision**: the regression parity plot and the classification confusion matrix
+  are both written as `20-80-split-true-pred.png`.
+- **Sign inconsistency**: `target_diff` in the MMP overview is `target_2 − target_1`, while
+  `delta_target` in the analytics is `target_1 − target_2`.
+
+---
+
+## 7. Performance budget (measured)
+
+A full `fast_run` regression pipeline on **398 molecules** (5284 heavy atoms, from
+`examples/delaney-processed.csv`), Python, single process, Apple Silicon:
+
+| Stage | Time |
+|---|---|
+| Standardization | 0.9 s |
+| Model training (search + fit) | 33.4 s |
+| **Atom attributions** (~58 000 predictions) | **125.3 s** |
+| Heatmaps (399 PNGs) | 13.1 s |
+| MMP creation (`mmpdb`) | 1.4 s |
+| Predict on MMPs | 0.5 s |
+
+Implications for the port:
+
+- **Atom attribution is ~70% of the runtime** and scales as `heavy_atoms × 11` predictions. It
+  is the thing to parallelize across workers and the thing to show progress for. Python does
+  this single-threaded; a worker pool is our one structural advantage.
+- Heatmaps at ~33 ms each are fine, and rendering them lazily per gallery page (16 at a time)
+  removes them from the critical path entirely — the current app renders all 399 upfront.
+- Model training is dominated by the hyperparameter search, which is embarrassingly parallel.
+- MMP generation is cheap in `mmpdb`; our TS implementation needs to stay in that neighbourhood.
+
+---
+
+## 8. Local Python environment (reference implementation)
+
+The Python version stays the reference for parity testing. `wisp_env.yml` is a conda
+environment; it was created here with micromamba:
+
+```bash
+brew install micromamba
+export MAMBA_ROOT_PREFIX=$HOME/micromamba
+micromamba create -y -n wisp -f wisp_env.yml
+```
+
+**One fix is required.** The env pins `numba` and `llvmlite` via pip, and on macOS/arm64 the
+pip `llvmlite` wheel links against an older `libc++` than conda-forge ships, so it fails with
+`Symbol not found: __ZNKSt3__120__vector_base_commonILb1EE20__throw_length_errorEv`. `numba`
+then fails to import, and so does `shap`. Install both from conda-forge instead:
+
+```bash
+micromamba install -y -n wisp -c conda-forge "numba==0.61.2" "llvmlite==0.44.0"
+```
+
+Verified working afterwards: `rdkit 2024.09.6`, `scikit-learn 1.6.1`, `pandas 2.2.3`,
+`numpy 1.24.3`, `torch 2.7.1`, `chemprop 2.2.0`, `shap 0.47.2`, `numba 0.61.2`, `mmpdb 2.1`.
+
+Running the pipeline needs the repo root on `PYTHONPATH` and the env's `bin` on `PATH` (the
+`mmpdb` CLI is invoked via `subprocess`):
+
+```bash
+PYTHONPATH=$PWD PATH="$HOME/micromamba/envs/wisp/bin:$PATH" TQDM_DISABLE=True python your_script.py
+```
+
+The web app is `make run_app`, which serves on port 80 and therefore needs elevated
+privileges — worth changing for local development.
+
+---
+
+## 9. Reference
+
+The full behavioural specification of everything listed here — every stage, parameter, colour,
+filename, edge case and route — is in **[FEATURES_TO_PORT.md](FEATURES_TO_PORT.md)**. That
+document is the contract; this one is the plan.
