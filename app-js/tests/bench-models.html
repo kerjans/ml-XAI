@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — model backend benchmark</title>
+    <style>
+        body {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            background: #10243f; color: #e6ecf7; margin: 0; padding: 24px;
+            font-size: 13px; line-height: 1.6;
+        }
+        h1 { font-size: 18px; margin: 0 0 4px; }
+        h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em;
+             opacity: .55; margin: 22px 0 6px; font-weight: 400; }
+        .sub { opacity: .6; margin-bottom: 18px; max-width: 80ch; }
+        table { border-collapse: collapse; margin-top: 6px; }
+        th, td { text-align: left; padding: 4px 14px 4px 0; border-bottom: 1px solid #22395c; }
+        th { opacity: .6; font-weight: 400; }
+        td.n { text-align: right; font-variant-numeric: tabular-nums; }
+        .good { color: #86f0a6; }
+        .bad { color: #ffb3bd; }
+        .note { opacity: .7; margin-top: 8px; max-width: 80ch; }
+        #status { padding: 8px 12px; background: #1b3f90; border-radius: 4px; display: inline-block; }
+    </style>
+</head>
+
+<body>
+    <h1>Model backend benchmark</h1>
+    <p class="sub">
+        Is Pyodide fast enough to be the model backend, or is a purpose-built JavaScript
+        implementation faster? Runs the same workload as the native sklearn baseline:
+        n=1109 molecules, a 2048-bit fingerprint block at ~2.5% density and a 43-wide
+        descriptor block — the real shapes from <code>examples/delaney-processed.csv</code>.
+        <br><br>
+        <b>This page fetches ~15 MB from a CDN.</b> It is an experiment, not part of the app;
+        the app itself has no runtime CDN dependency.
+        Results also land on <code>window.__benchResults</code>.
+    </p>
+
+    <div id="status">starting…</div>
+    <div id="out"></div>
+
+    <!--
+      The npm package ships only the runtime; the package wheels live in the
+      "full" distribution, which is what loadPackage() reads its index from.
+    -->
+    <script src="https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js"></script>
+    <script>
+        const N = 1109, NBITS = 2048, NDESC = 43, DENSITY = 0.025;
+        const results = { native: {}, pyodide: {}, js: {} };
+
+        // Native sklearn baseline, measured locally on this machine (arm64, 10 cores,
+        // sklearn 1.6.1). Printed by the benchmark in the commit message.
+        results.native = {
+            "HistGBR 1109x2048 binary": 2199,
+            "HistGBR 1109x43 dense": 320,
+            "RF(100) n_jobs=1 1109x2048": 11194,
+            "RF(100) n_jobs=-1 1109x2048": 1796,
+        };
+
+        const status = (msg) => (document.getElementById("status").textContent = msg);
+
+        function table(title, rows, cols) {
+            const h2 = document.createElement("h2");
+            h2.textContent = title;
+            document.getElementById("out").appendChild(h2);
+            const t = document.createElement("table");
+            const head = document.createElement("tr");
+            for (const c of cols) {
+                const th = document.createElement("th");
+                th.textContent = c;
+                head.appendChild(th);
+            }
+            t.appendChild(head);
+            for (const r of rows) {
+                const tr = document.createElement("tr");
+                r.forEach((v, i) => {
+                    const td = document.createElement("td");
+                    if (i > 0) td.className = "n";
+                    if (typeof v === "object" && v) {
+                        td.textContent = v.text;
+                        td.className += " " + v.cls;
+                    } else td.textContent = v;
+                    tr.appendChild(td);
+                });
+                t.appendChild(tr);
+            }
+            document.getElementById("out").appendChild(t);
+        }
+
+        function note(text) {
+            const p = document.createElement("p");
+            p.className = "note";
+            p.textContent = text;
+            document.getElementById("out").appendChild(p);
+        }
+
+        // ---------------------------------------------------------- JS kernels
+        //
+        // The dominant inner loop of histogram gradient boosting is: for every
+        // sample at a node and every feature, add that sample's gradient into the
+        // bin the feature falls in. Three ways to do it on OUR data.
+
+        function makeData() {
+            const dense = new Float64Array(N * NBITS);
+            const bytes = new Uint8Array(N * NBITS);
+            const g = new Float64Array(N);
+            let seed = 12345;
+            const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+            const rowIdx = [];
+            for (let i = 0; i < N; i++) {
+                g[i] = rnd() - 0.5;
+                const idx = [];
+                for (let f = 0; f < NBITS; f++) {
+                    const on = rnd() < DENSITY;
+                    dense[i * NBITS + f] = on ? 1 : 0;
+                    bytes[i * NBITS + f] = on ? 1 : 0;
+                    if (on) idx.push(f);
+                }
+                rowIdx.push(Uint16Array.from(idx));
+            }
+            return { dense, bytes, g, rowIdx };
+        }
+
+        /** Generic: float64 matrix, compute a bin index per value. */
+        function kernelDense(dense, g, hist) {
+            hist.fill(0);
+            for (let i = 0; i < N; i++) {
+                const gi = g[i], base = i * NBITS;
+                for (let f = 0; f < NBITS; f++) {
+                    const bin = dense[base + f] > 0.5 ? 1 : 0;
+                    hist[f * 2 + bin] += gi;
+                }
+            }
+        }
+
+        /** Binary: byte matrix, two bins, no comparison arithmetic. */
+        function kernelBytes(bytes, g, hist) {
+            hist.fill(0);
+            for (let i = 0; i < N; i++) {
+                const gi = g[i], base = i * NBITS;
+                for (let f = 0; f < NBITS; f++) hist[f * 2 + bytes[base + f]] += gi;
+            }
+        }
+
+        /**
+         * Sparse: fingerprints are ~2.5% dense, so only visit the set bits and
+         * recover the zero bin by subtraction from the node total. This is the
+         * specialisation sklearn cannot make, because it sees a dense float64
+         * matrix with 256 possible bins.
+         */
+        function kernelSparse(rowIdx, g, hist, totals) {
+            hist.fill(0);
+            let total = 0;
+            for (let i = 0; i < N; i++) {
+                const gi = g[i];
+                total += gi;
+                const idx = rowIdx[i];
+                for (let k = 0; k < idx.length; k++) hist[idx[k] * 2 + 1] += gi;
+            }
+            for (let f = 0; f < NBITS; f++) totals[f] = total - hist[f * 2 + 1];
+        }
+
+        function timeIt(fn, reps) {
+            fn(); // warm the JIT
+            const t = performance.now();
+            for (let r = 0; r < reps; r++) fn();
+            return (performance.now() - t) / reps;
+        }
+
+        // ------------------------------------------------------------- run
+        (async function () {
+            // ---- JS kernels first (fast, no download)
+            status("building data for the JavaScript kernels…");
+            await new Promise((r) => setTimeout(r, 50));
+            const { dense, bytes, g, rowIdx } = makeData();
+            const hist = new Float64Array(NBITS * 2);
+            const totals = new Float64Array(NBITS);
+
+            status("timing JavaScript kernels…");
+            await new Promise((r) => setTimeout(r, 50));
+            const msDense = timeIt(() => kernelDense(dense, g, hist), 20);
+            const msBytes = timeIt(() => kernelBytes(bytes, g, hist), 20);
+            const msSparse = timeIt(() => kernelSparse(rowIdx, g, hist, totals), 20);
+
+            results.js = {
+                "histogram pass, dense float64": msDense,
+                "histogram pass, binary bytes": msBytes,
+                "histogram pass, sparse indices": msSparse,
+            };
+            // Publish early so partial results survive a later failure.
+            window.__benchResults = results;
+
+            table(
+                "JavaScript: one full histogram pass over 1109 x 2048",
+                [
+                    ["dense float64 (what sklearn sees)", msDense.toFixed(2) + " ms"],
+                    ["binary bytes", msBytes.toFixed(2) + " ms"],
+                    [
+                        "sparse set-bit indices (what we can do)",
+                        { text: msSparse.toFixed(2) + " ms", cls: "good" },
+                    ],
+                    ["sparse speedup vs dense", { text: (msDense / msSparse).toFixed(1) + "x", cls: "good" }],
+                ],
+                ["kernel", "per pass"]
+            );
+            note(
+                "A tree needs roughly depth-many histogram passes, and boosting needs one tree " +
+                    "per iteration. At 100 iterations and ~3 effective passes per tree, multiply by ~300."
+            );
+
+            const est = (ms) => ((ms * 300) / 1000).toFixed(1) + " s";
+            table(
+                "Extrapolated to 100 boosting iterations (~300 passes)",
+                [
+                    ["dense float64", est(msDense)],
+                    ["binary bytes", est(msBytes)],
+                    ["sparse set-bit indices", { text: est(msSparse), cls: "good" }],
+                ],
+                ["kernel", "estimated fit time"]
+            );
+
+            // ---- Pyodide
+            status("downloading Pyodide (~15 MB, first run only)…");
+            const tLoad = performance.now();
+            const pyodide = await loadPyodide({
+                indexURL: "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/",
+            });
+            const loadMs = performance.now() - tLoad;
+
+            status("loading numpy and scikit-learn…");
+            const tPkg = performance.now();
+            await pyodide.loadPackage(["numpy", "scikit-learn"]);
+            const pkgMs = performance.now() - tPkg;
+
+            status("running sklearn inside Pyodide…");
+            await new Promise((r) => setTimeout(r, 50));
+
+            const py = `
+import time, numpy as np, sklearn, sys
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
+
+rng = np.random.default_rng(0)
+N = ${N}
+Xb = (rng.random((N, ${NBITS})) < ${DENSITY}).astype(np.float64)
+Xd = rng.normal(size=(N, ${NDESC}))
+y = Xb[:, :20].sum(1) * 0.7 + Xd[:, 0] * 1.3 + rng.normal(scale=0.3, size=N)
+
+def bench(make, X, repeat=2):
+    best = 1e9
+    for _ in range(repeat):
+        m = make(); t = time.perf_counter(); m.fit(X, y)
+        best = min(best, time.perf_counter() - t)
+    return best * 1000
+
+import os
+try:
+    import threading
+    threads_ok = True
+except Exception:
+    threads_ok = False
+
+out = {
+  "version": sklearn.__version__,
+  "cpu_count": os.cpu_count() or 0,
+  "threads_importable": threads_ok,
+  "HistGBR 1109x2048 binary": bench(HistGradientBoostingRegressor, Xb),
+  "HistGBR 1109x43 dense": bench(HistGradientBoostingRegressor, Xd),
+  "RF(100) n_jobs=1 1109x2048": bench(lambda: RandomForestRegressor(n_estimators=100, n_jobs=1, random_state=42), Xb, 1),
+  "RF(100) n_jobs=-1 1109x2048": bench(lambda: RandomForestRegressor(n_estimators=100, n_jobs=-1, random_state=42), Xb, 1),
+}
+out
+`;
+            const pyOut = (await pyodide.runPythonAsync(py)).toJs({ dict_converter: Object.fromEntries });
+            results.pyodide = pyOut;
+            results.pyodide.loadMs = loadMs;
+            results.pyodide.packageMs = pkgMs;
+
+            table(
+                "Pyodide startup (first load, uncached)",
+                [
+                    ["pyodide runtime", (loadMs / 1000).toFixed(1) + " s"],
+                    ["numpy + scikit-learn", (pkgMs / 1000).toFixed(1) + " s"],
+                    ["total before any work", { text: ((loadMs + pkgMs) / 1000).toFixed(1) + " s", cls: "bad" }],
+                ],
+                ["step", "time"]
+            );
+
+            const rows = [];
+            for (const key of Object.keys(results.native)) {
+                const nat = results.native[key];
+                const pyv = pyOut[key];
+                if (pyv === undefined) {
+                    rows.push([key, nat.toFixed(0) + " ms", "—", "—"]);
+                    continue;
+                }
+                const ratio = pyv / nat;
+                rows.push([
+                    key,
+                    nat.toFixed(0) + " ms",
+                    pyv.toFixed(0) + " ms",
+                    { text: ratio.toFixed(1) + "x slower", cls: ratio > 3 ? "bad" : "" },
+                ]);
+            }
+            table("sklearn: native vs Pyodide (same shapes, same code)", rows, [
+                "workload",
+                "native",
+                "pyodide",
+                "penalty",
+            ]);
+            note(
+                "Native RF used all 10 cores; Pyodide has no OpenMP or pthreads, so the " +
+                    "n_jobs=-1 row has no Pyodide counterpart and its 6.2x threading speedup is " +
+                    "simply unavailable."
+            );
+
+            window.__benchResults = results;
+            status("done");
+        })().catch((err) => {
+            status("FAILED: " + err);
+            console.error(err);
+        });
+    </script>
+</body>
+
+</html>
