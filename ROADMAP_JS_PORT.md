@@ -118,7 +118,7 @@ V2000 atom block → re-parse → `CCN`. An invalid mutation (aromatic ring C �
 | Gap | Impact | Plan |
 |---|---|---|
 | **Descriptor block.** `get_descriptors()` returns **43** descriptors; Python uses all of `Chem.Descriptors.descList` (~210). | The `fast_run` path the web app uses selects between `RDK_Fingerprint` and this block, and the feature-importance plot is labelled with its names. In our test run the descriptor block **won** (r² 0.89, top feature `MolLogP`). A 43-wide block is a materially different feature set. | Start with the 43. Add the handful that matter most (`MolLogP`/`MolMR` are present as `CrippenClogP`/`CrippenMR`; `BertzCT`, `qed`, the `PEOE_VSA`/`SlogP_VSA` families are not) in TS over the `get_json` graph, driven by what actually ranks in parity testing. **Document the difference rather than hide it.** |
-| **MolStandardize.** No `ChargeParent`, `Normalizer`, `Reionizer`, `MetalDisconnector`, `TautomerEnumerator` — confirmed absent from the module. | Standardization is step 3 of the pipeline and changes `smiles_std`, hence duplicate filtering, hence the MMP database. | Implement the subset WISP configures: largest-fragment + neutralize, isotope stripping, stereo removal, a transform-table normalizer. **Canonical tautomerization is the hard part** — defer it behind a flag and measure how many molecules it changes. Fallback: a custom RDKit MinimalLib WASM build (§8, option B). |
+| **MolStandardize.** No `ChargeParent`, `Normalizer`, `Reionizer`, `MetalDisconnector`, `TautomerEnumerator` — confirmed absent from the module. | Standardization is step 3 of the pipeline and changes `smiles_std`, hence duplicate filtering, hence the MMP database. | **Measured** (1800 molecules across six bundled datasets, §7.1): `Normalizer` + `Reionizer` + `MetalDisconnector` change **nothing** beyond `ChargeParent` — zero additional differences on every dataset. Tautomer canonicalization changes **7%** of molecules (3–12% by dataset) but collapses **zero** additional duplicates. So: implement largest-fragment + neutralize, isotope stripping and stereo removal; skip the three no-op transforms; treat canonical tautomerization as optional. |
 | **Morgan bit → atom info map.** `includeBitInfo` is accepted but ignored (returns the plain bit string). | Blocks SHAP attributions, which map per-bit SHAP values onto atoms via the bit-info map. | Reimplement ECFP/Morgan in TS over the `get_json` graph, recording `(bit → [(atom, radius)])`. The algorithm is well specified and we can validate bit-for-bit against `get_morgan_fp`. Only needed for the SHAP method, which is **disabled in the deployed app** — so it lands in a later phase. |
 | **`SimilarityMaps`.** Not exposed. | Heatmaps and the RDKit fingerprint-ablation attributor. | Heatmaps: render the Gaussian field ourselves on Canvas from molblock 2D coordinates (§4.6). Ablation attributor: reimplement per-atom fingerprint ablation on our own fingerprint code. |
 | **`mmpdb`.** External Python CLI; no JS equivalent exists. | The entire MMP half of WISP. | Implement single-cut fragmentation + indexing in TS (§4.7). This is the single largest new piece of work. |
@@ -207,11 +207,29 @@ model families; canonical tautomerization; a "bring your own model" replacement 
 These shape the work and are worth settling early.
 
 1. **Stock RDKit.js + TS gap-fill, or a custom RDKit MinimalLib WASM build?**
-   A custom Emscripten build could expose MolStandardize, the bit-info map, and `RWMol`
-   directly, deleting three of the hardest items in §3.2 — at the cost of owning a C++/Emscripten
-   toolchain and a fork of `minilib.cpp`. **Recommendation: build phases 1–6 on the stock
-   package** (it is a plain npm dependency and it demonstrably covers the deployed path), and
-   revisit a custom build if standardization fidelity or SHAP turns out to be a blocker.
+   **Resolved: stock RDKit.js.** A custom Emscripten build would expose MolStandardize, the
+   Morgan bit-info map and `RWMol` — but of the five gaps in §3.2 it meaningfully helps only
+   one, and that one measures small:
+   - `RWMol` is already solved by the verified molblock round-trip, and a custom build would not
+     avoid the re-sanitization cost that dominates it.
+   - `SimilarityMaps` draws to an RDKit canvas, so it cannot give us the interactive hover/zoom
+     that is a goal of this port — we need our own renderer either way.
+   - The **descriptor gap is not a WASM gap at all**: `Chem.Descriptors.descList` is assembled in
+     *Python* (`Fragments.py`'s SMARTS-based `fr_*` counts, `qed`, `BertzCT`, the VSA families),
+     so no C++ build exposes it. Those are reimplementable in TS via `get_qmol` +
+     `get_substruct_matches`.
+   - The Morgan bit-info map is only needed for SHAP, which is disabled in the deployed app.
+   - MolStandardize is the one real prize, and §7.1 measures it at **7% of molecules changed, 0
+     duplicate-merge differences**.
+
+   Against that: owning a fork of `minilib.cpp`, an Emscripten/Docker toolchain, a re-patch on
+   every RDKit upgrade, a larger WASM payload, and cross-boundary debugging. Because this
+   project does not use GitHub Actions, a custom build also means a local `make` target plus a
+   committed binary artifact.
+
+   Keep standardization behind a single `standardize(smiles) => string | null` interface so the
+   decision stays cheap to revisit if a future dataset (tautomer-heavy, organometallic) makes
+   fidelity bite.
 2. **Fidelity target.** How close is close enough? Proposal in §6 — sign-level and
    ranking-level agreement, not numerical identity.
 3. **Dataset ceiling in the browser.** Python caps at 5000 rows. Our measured budget (§7)
@@ -288,6 +306,38 @@ Implications for the port:
   removes them from the critical path entirely — the current app renders all 399 upfront.
 - Model training is dominated by the hyperparameter search, which is embarrassingly parallel.
 - MMP generation is cheap in `mmpdb`; our TS implementation needs to stay in that neighbourhood.
+
+### 7.1 Standardization fidelity (measured)
+
+Because MolStandardize is the one capability a custom WASM build would meaningfully add (§5.1),
+its impact was measured directly: 300 molecules sampled (`random_state=7`) from each of six
+bundled datasets, standardized three ways — as WISP configures it; without tautomer
+canonicalization; and with `Normalizer`, `Reionizer` and `MetalDisconnector` also switched off.
+
+| Dataset | n | changed by tautomer canon. | changed by the other three |
+|---|---|---|---|
+| `datasets/crippen.csv` | 300 | 25 (8%) | +0 |
+| `datasets/logP.csv` | 300 | 25 (8%) | +0 |
+| `datasets/ames.csv` | 300 | 9 (3%) | +0 |
+| `examples/BBBP.csv` | 300 | 36 (12%) | +0 |
+| `examples/delaney-processed.csv` | 300 | 17 (6%) | +0 |
+| `datasets/qm8_subset.csv` | 300 | 17 (6%) | +0 |
+| **total** | **1800** | **129 (7%)** | **+0** |
+
+No standardization failures occurred in any set.
+
+Two conclusions:
+
+1. **`Normalizer`, `Reionizer` and `MetalDisconnector` are no-ops** on this data once
+   `ChargeParent` has run — not one additional molecule differs. Do not spend effort on them.
+2. **Tautomer canonicalization changes 7% of molecules but has no downstream consequence here.**
+   Its only effects are via `smiles_std`: duplicate filtering and MMP constant keys. Comparing
+   unique-value counts with and without it on `crippen`, `BBBP` and `ames` gives *identical*
+   duplicate-group counts (1/1, 1/1, 0/0) — it selects a different but equivalent tautomer
+   representative rather than merging distinct molecules.
+
+Caveat worth retesting later: these are drug-like public sets. A tautomer-rich or
+organometallic dataset could shift this, which is why the interface seam in §5.1 matters.
 
 ---
 
