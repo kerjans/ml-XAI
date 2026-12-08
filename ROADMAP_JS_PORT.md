@@ -264,15 +264,54 @@ predicted in §3.2.
 Deferred: the graph utility layer over `get_json` moves to Phase 5, where the MMP fragmenter is
 its first real consumer — building it now would be speculative.
 
-### Phase 3 — ML core
-`StandardScaler`, pipeline, `KFold(5, shuffle, seed)`, the metric set (`r²` as squared Pearson,
-`R2` as `1 − RMSE_z²/RMSE_n²`, MAE, RMSE, max error, MSE; accuracy / weighted
-precision / recall / F1 / confusion matrix), a seeded PRNG, and the models the deployed path
-needs: **histogram gradient boosting** (regressor + classifier) and **random forest** (with the
-`ProbabilisticRandomForest` positive-class-probability behaviour, which everything downstream
-depends on). Randomized/halving hyperparameter search. Then: train/test split, model selection
-by minimum MAE, the `Grid-Search.csv` equivalent and the Models table, the parity plot /
-confusion matrix, and permutation importance with the top-10 violin plot.
+### Phase 3 — ML core ✅ done
+
+Hand-written, per the decision in §5.1, after the benchmark showed Pyodide's penalty is
+threading rather than WASM and that a sparse-aware JS implementation can beat it on
+fingerprints.
+
+- **`ml.js`** — seeded PRNG, `StandardScaler`, the 80/20 split, `KFold`, the metric set
+  (both `r²` as squared Pearson *and* `R2` as `1 − RMSE_z²/RMSE_n²`, which WISP reports
+  separately; plus accuracy / weighted precision / recall / F1 / confusion matrix),
+  successive-halving random search, and permutation importance.
+- **`trees.js`** — binning, a best-first histogram tree, `RandomForest` and
+  `HistGradientBoostingRegressor`.
+
+Two design notes. Everything trains on **binned** features, as LightGBM and sklearn's
+HistGradientBoosting do; sklearn's RandomForest searches exact thresholds instead, so the
+forest here is a close approximation rather than a reproduction. And the classifier is simply
+the regressor on 0/1 targets: for two classes the Gini criterion is `2p(1-p)` and the variance
+of a 0/1 variable is `p(1-p)`, so the split chosen is identical and the leaf value already *is*
+the class probability — which is exactly what `ProbabilisticRandomForest` returns.
+
+The `StandardScaler` of Python's pipeline is deliberately skipped for tree models. Scaling
+cannot change a tree's splits, since they depend only on the order of values.
+
+**Measured against Python on the full 1128-molecule delaney set**, both running `fast_run`:
+
+| | JavaScript | Python |
+|---|---|---|
+| best feature block | descriptors (43) | mordred (~210) |
+| cross-validated MAE | 0.663 | 0.466 |
+| test r² | 0.849 | 0.916 |
+| test MAE | 0.576 | 0.444 |
+| training time | ~2 s | ~40 s |
+
+Python is better, and **the reason is the descriptor gap from §3.2, not a defect**: the
+featurization itself was verified identical — RDKit.js's `CrippenClogP` equals Python's
+`MolLogP` to four decimals, as do `CrippenMR` and `NumHeavyAtoms`. Python's model leans almost
+entirely on `MolLogP` (importance 0.98) with support from `BertzCT`, `MaxAbsPartialCharge` and
+the VSA families — and of those we only have `CrippenMR` and `Chi1v`. Our model substitutes
+`NumHeavyAtoms` (0.86) as the dominant feature, which is chemically reasonable for solubility
+but is a different model.
+
+So the port reaches the same conclusion with a weaker fit. **The concrete lever for closing the
+gap is implementing the missing descriptors** — the `fr_*` SMARTS counts, the VSA families,
+`BertzCT`, partial charges — all of which are reachable through `get_qmol` +
+`get_substruct_matches` and plain graph work. That is the single highest-value follow-up.
+
+Training is ~20x faster than Python here, though that comparison flatters us: Python searched a
+larger feature block.
 
 ### Phase 4 — Attributions and heatmaps
 The mutation-based atom attributor via the verified molblock rewrite: 12 organic symbols,
@@ -328,9 +367,12 @@ matches**, so a bare `|| []` is not enough.
 In the pipeline on all 1109 delaney molecules: 1045 pairs in 3.65 s, 944 after the
 largest-constant rule, and the MMP Overview chart now shows 110 real transformation rules.
 
-Still to do in this area, needed by Phase 6: variable/constant atom index resolution
-(`get_indices.py`) — the "prefer the match with exactly one external bond" rule, plus a guard
-for the case where no match qualifies, which currently raises in Python.
+**Atom index resolution is now done too** (`resolveAtomIndices` in the same file): the
+constant is stripped of its attachment labels, split on `.`, and each piece matched as SMARTS,
+preferring the match with **exactly one bond to the rest of the molecule**. Where Python leaves
+`best_match` as `None` and then crashes on `set.update(None)`, this falls back to the first
+match and reports `ambiguous`, so a pathological pair degrades instead of killing the run.
+That is the input Phase 6's Δ-attribution analytics needs.
 
 ### Phase 6 — WISP analytics
 All Δ-quantities and r² values, sign-agreement accuracy, the both-in-train / both-in-test pair

@@ -83,7 +83,12 @@ Deployment is a plain file copy — there is no build artifact to produce.
 - **Matched molecular pairs** (`src/shared/mmpdb.js`): a single-file port of
   mmpdb 2.1's single-cut fragmentation and indexing, including stereocentre
   up-enumeration and hydrogen substitution. Verified to produce **exactly** the
-  same 163 pairs as the real `mmpdb` CLI on 405 molecules.
+  same 163 pairs as the real `mmpdb` CLI on 405 molecules. Also resolves each
+  pair's variable and constant atom indices.
+- **Model training** (`src/shared/ml.js`, `src/shared/trees.js`): binning,
+  histogram trees, random forest, histogram gradient boosting, cross
+  validation, successive-halving search, the full metric set and permutation
+  importance — all hand-written, no dependencies.
 - A worker pool that instantiates one RDKit per worker.
 - Jobs persisted in IndexedDB: dated ids, status, captured stdout/stderr,
   progress, and re-openable results.

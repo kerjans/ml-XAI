@@ -61,8 +61,8 @@ export function renderHeatmaps() {
     if (currentResult.mock) {
         host.appendChild(
             mockBanner(
-                "Phase 0: molecules and atom counts are real; the attribution values are fabricated. " +
-                    "The real mutation-based attributor lands in phase 4."
+                "Molecules and atom counts are real; the attribution values are not. " +
+                    "The mutation-based attributor lands in phase 4."
             )
         );
     }

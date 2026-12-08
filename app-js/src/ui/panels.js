@@ -33,7 +33,6 @@ function title(host, text) {
 export function renderModels(result) {
     const host = panel("panel-models");
     title(host, "Performance overview across models and features");
-    if (result.mock) host.appendChild(mockBanner("Phase 0: these numbers are fabricated. Real training lands in phase 3."));
 
     const table = document.createElement("table");
     table.className = "perf";
@@ -66,11 +65,15 @@ export function renderModels(result) {
 export function renderEvaluation(result) {
     const host = panel("panel-evaluation");
     title(host, "Predictive performance on the test set");
-    if (result.mock) host.appendChild(mockBanner("Phase 0: predictions are the target plus noise."));
 
     const ev = result.evaluation;
     if (!ev || !ev.points.length) {
         host.appendChild(document.createTextNode("No evaluation data."));
+        return;
+    }
+
+    if (ev.classification) {
+        renderConfusion(host, ev.classification);
         return;
     }
 
@@ -96,6 +99,48 @@ export function renderEvaluation(result) {
         `r² ${ev.metrics.r2.toFixed(3)} · R2 ${ev.metrics.R2.toFixed(3)} · ` +
         `MAE ${ev.metrics.mae.toFixed(3)} · RMSE ${ev.metrics.rmse.toFixed(3)}`;
     host.appendChild(metrics);
+}
+
+/**
+ * Confusion matrix plus the weighted scores, standing in for the
+ * ConfusionMatrixDisplay the classification branch saves in Python.
+ * @param {HTMLElement} host
+ * @param {any} m
+ */
+function renderConfusion(host, m) {
+    const table = document.createElement("table");
+    table.className = "perf";
+
+    const head = document.createElement("tr");
+    head.appendChild(document.createElement("th"));
+    for (const label of m.labels) {
+        const th = document.createElement("th");
+        th.textContent = "predicted " + label;
+        head.appendChild(th);
+    }
+    table.appendChild(head);
+
+    m.confusion.forEach((row, i) => {
+        const tr = document.createElement("tr");
+        const th = document.createElement("th");
+        th.textContent = "actual " + m.labels[i];
+        tr.appendChild(th);
+        for (const value of row) {
+            const td = document.createElement("td");
+            td.textContent = String(value);
+            tr.appendChild(td);
+        }
+        table.appendChild(tr);
+    });
+    host.appendChild(table);
+
+    const scores = document.createElement("p");
+    scores.style.fontSize = "12px";
+    scores.style.marginTop = "10px";
+    scores.textContent =
+        `accuracy ${m.accuracy.toFixed(3)} · precision ${m.precision.toFixed(3)} · ` +
+        `recall ${m.recall.toFixed(3)} · F1 ${m.f1.toFixed(3)}  (weighted)`;
+    host.appendChild(scores);
 }
 
 /**
@@ -171,7 +216,6 @@ export function scatter(host, points, opts) {
 export function renderImportance(result) {
     const host = panel("panel-importance");
     title(host, "Permutation feature importance (top 10)");
-    if (result.mock) host.appendChild(mockBanner("Phase 0: fabricated importances. Real permutation importance lands in phase 3."));
 
     const data = (result.featureImportance || []).slice(0, 10);
     if (!data.length) {
@@ -243,7 +287,14 @@ export function renderImportance(result) {
 export function renderWisp(result) {
     const host = panel("panel-wisp");
     title(host, "WISP — can the model's explanations be trusted?");
-    if (result.mock) host.appendChild(mockBanner("Phase 0: these are placeholders. Real MMP analytics land in phases 5 and 6."));
+    if (result.mock) {
+        host.appendChild(
+            mockBanner(
+                "The pairs and the molecule counts are real; the r² and sign-accuracy numbers " +
+                    "are placeholders until the Δ-attribution analytics land in phase 6."
+            )
+        );
+    }
 
     const s = result.wispSummary;
     if (!s) {

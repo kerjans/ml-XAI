@@ -674,6 +674,128 @@
         return Array.from(best.values());
     }
 
+    // =======================================================================
+    // Atom index resolution
+    //
+    // Not part of mmpdb: this is WISP's own get_indices.py, which maps a pair's
+    // constant part back onto each molecule's atoms so the attribution sums can
+    // be split into "variable part" and "constant part". It lives here because
+    // it consumes mmpdb output and nothing else does.
+    // =======================================================================
+
+    /** Strip the attachment-point labels, leaving a plain SMARTS. */
+    function stripAttachmentLabels(constant) {
+        return String(constant || "").replace(/\[\*:\d+\]/g, "");
+    }
+
+    /**
+     * Atoms of `smiles` that are NOT part of `constant` — the variable part.
+     *
+     * Follows get_unmatched_atom_indices_from_mol: the constant is split on
+     * ".", each piece is matched as SMARTS, and when a piece matches in more
+     * than one place the match with **exactly one bond to the rest of the
+     * molecule** is preferred, since that is the one actually attached at the
+     * cut point.
+     *
+     * Python leaves `best_match` as None when several matches exist and none
+     * has exactly one external bond, then crashes on `set.update(None)`. Here
+     * that case falls back to the first match, and `ambiguous` reports it.
+     *
+     * @param {string} smiles
+     * @param {string} constant with or without [*:n] labels
+     * @param {any} chem
+     * @returns {{variable: number[], constant: number[], ambiguous: boolean, matched: boolean}}
+     */
+    function resolveAtomIndices(smiles, constant, chem) {
+        const empty = { variable: [], constant: [], ambiguous: false, matched: false };
+
+        const molblock = chem.smilesToMolblock(smiles);
+        if (!molblock) return empty;
+        const parsed = WISP.molblock.parse(molblock);
+        if (!parsed.valid) return empty;
+
+        const total = parsed.atoms.length;
+        const pieces = stripAttachmentLabels(constant)
+            .split(".")
+            .map((p) => p.trim())
+            .filter((p) => p !== "");
+        if (!pieces.length) return empty;
+
+        /** @type {Set<number>} */
+        const matchedAtoms = new Set();
+        let ambiguous = false;
+        let anyMatched = false;
+
+        for (const piece of pieces) {
+            const matches = asMatches(chem.matchSmarts(smiles, piece));
+            if (!matches.length) continue;
+            anyMatched = true;
+
+            let chosen = matches[0].atoms;
+            if (matches.length >= 2) {
+                let preferred = null;
+                for (const match of matches) {
+                    const inMatch = new Set(match.atoms);
+                    let external = 0;
+                    for (const atom of match.atoms) {
+                        for (const nb of WISP.molblock.neighbourIndices(parsed, atom)) {
+                            if (!inMatch.has(nb)) external++;
+                        }
+                    }
+                    if (external === 1) {
+                        preferred = match.atoms;
+                        break;
+                    }
+                }
+                if (preferred) chosen = preferred;
+                else ambiguous = true; // Python would raise here
+            }
+            for (const atom of chosen) matchedAtoms.add(atom);
+        }
+
+        const variable = [];
+        const constantIdx = [];
+        for (let i = 0; i < total; i++) {
+            if (matchedAtoms.has(i)) constantIdx.push(i);
+            else variable.push(i);
+        }
+        return { variable, constant: constantIdx, ambiguous, matched: anyMatched };
+    }
+
+    /**
+     * Resolve both members of a pair at once.
+     * Port of get_unmatched_atom_indices_fragments.
+     */
+    function resolvePairIndices(smiles1, smiles2, constant, chem) {
+        return {
+            first: resolveAtomIndices(smiles1, constant, chem),
+            second: resolveAtomIndices(smiles2, constant, chem),
+        };
+    }
+
+    /**
+     * Expand an index set by one bond, as get_neighbors does — used by the
+     * paper-reproduction locality analysis.
+     * @param {string} smiles
+     * @param {number[]} indices
+     * @param {any} chem
+     */
+    function withNeighbours(smiles, indices, chem) {
+        const molblock = chem.smilesToMolblock(smiles);
+        if (!molblock) return indices.slice();
+        const parsed = WISP.molblock.parse(molblock);
+        if (!parsed.valid) return indices.slice();
+
+        const base = new Set(indices);
+        const out = new Set(indices);
+        for (const index of indices) {
+            for (const nb of WISP.molblock.neighbourIndices(parsed, index)) {
+                if (!base.has(nb)) out.add(nb);
+            }
+        }
+        return Array.from(out).sort((a, b) => a - b);
+    }
+
     WISP.mmpdb = {
         CUT_SMARTS_ALIASES,
         FRAGMENT_DEFAULTS,
@@ -696,5 +818,9 @@
         toTsv,
         constantAtomCount,
         keepLargestConstant,
+        stripAttachmentLabels,
+        resolveAtomIndices,
+        resolvePairIndices,
+        withNeighbours,
     };
 })(self);

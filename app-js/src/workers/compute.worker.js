@@ -25,6 +25,8 @@ importScripts("../shared/molblock.js");
 importScripts("../shared/standardize.js");
 importScripts("../shared/features.js");
 importScripts("../shared/mmpdb.js");
+importScripts("../shared/ml.js");
+importScripts("../shared/trees.js");
 
 const WASM_URL = new URL("../../vendor/RDKit_minimal.wasm", self.location.href).href;
 const PREVIEW_ROWS = 12;
@@ -260,18 +262,25 @@ function buildDataset(id, rows, spec, rng) {
 }
 
 /**
- * Stage 2a, for real: compute the feature blocks. The model that consumes them
- * is still mock, but the matrices and their widths are genuine.
+ * Stage 2a: compute the feature blocks and keep the matrices.
+ * `wanted` names the blocks to build; computing all four when only two are
+ * searched is pure waste.
  */
-function computeFeatures(id, mols) {
+function computeFeatures(id, mols, wanted) {
     const smilesList = mols.map((m) => m.smiles);
     const out = {};
 
-    for (const [name, block] of Object.entries(featureSet.blocks)) {
+    for (const name of wanted) {
+        const block = featureSet.blocks[name];
+        if (!block) continue;
         const t0 = Date.now();
         const result = WISP.features.computeMatrix(smilesList, block.compute);
         const ms = Date.now() - t0;
-        out[name] = { width: result.width, failed: result.failed.length };
+        out[name] = {
+            matrix: WISP.ml.fromRows(result.matrix),
+            width: result.width,
+            failed: result.failed,
+        };
         log(id, `  ${name}: ${result.matrix.length} x ${result.width} (${ms} ms, ${result.failed.length} failed)`);
     }
 
@@ -280,6 +289,155 @@ function computeFeatures(id, mols) {
         log(id, `  descriptor block exposes ${names.length} descriptors (Python used ~210)`);
     }
     return out;
+}
+
+/**
+ * Stage 2b, for real: search models and features, pick by lowest MAE, refit,
+ * and evaluate on the held-out fifth.
+ *
+ * Mirrors the fast_run path: regression searches HistGradientBoostingRegressor
+ * over the RDK fingerprint and descriptor blocks, and classification is
+ * hard-coded to a probability-returning random forest on Morgan, exactly as
+ * get_and_train_class_model is.
+ *
+ * The StandardScaler of Python's pipeline is skipped. It cannot change a
+ * tree's splits — they depend only on the order of values, which scaling
+ * preserves — so it would be 2048 columns of arithmetic for an identical
+ * model.
+ */
+function trainModel(id, mols, featureBlocks, taskType) {
+    const ml = WISP.ml;
+    const y = Float64Array.from(mols.map((m) => m.target));
+    const split = ml.trainTestSplit(mols.length, 6);
+
+    const results = [];
+    let best = null;
+
+    if (taskType === "classification") {
+        const name = "Morgan_Fingerprint 2048Bit 2rad";
+        const block = featureBlocks[name];
+        const make = () => new WISP.trees.RandomForest({ nEstimators: 100, seed: 42, classifier: true });
+        const metrics = ml.crossValMetrics(make, {}, ml.selectRows(block.matrix, split.train), ml.selectValues(y, split.train), { folds: 5, seed: 42 });
+        results.push({ model: "ProbabilisticRandomForest", feature: name, params: {}, ...metrics });
+        best = { model: "ProbabilisticRandomForest", feature: name, params: {}, make, metrics };
+    } else {
+        // PARAM_GRID["HistGradientBoostingRegressor"] from ml_helper.py
+        const grid = { learningRate: [0.01, 0.05, 0.1], maxDepth: [3, 5, 7, 64] };
+        const make = (params) =>
+            new WISP.trees.HistGradientBoostingRegressor(Object.assign({ seed: 42 }, params));
+
+        for (const name of ["RDK_Fingerprint", "descriptors"]) {
+            const block = featureBlocks[name];
+            if (!block || !block.width) continue;
+
+            const Xtrain = ml.selectRows(block.matrix, split.train);
+            const ytrain = ml.selectValues(y, split.train);
+
+            const t0 = Date.now();
+            const found = ml.halvingRandomSearch(make, grid, Xtrain, ytrain, {
+                score: (yTrue, yPred) => -ml.regressionMetrics(yTrue, yPred).mae,
+                folds: 3,
+                factor: 3,
+                seed: 42,
+            });
+            const metrics = ml.crossValMetrics(make, found.params, Xtrain, ytrain, { folds: 5, seed: 42 });
+            log(
+                id,
+                `  HistGradientBoostingRegressor on ${name}: ` +
+                    `MAE ${metrics.mae.toFixed(3)} ` +
+                    `(lr=${found.params.learningRate}, depth=${found.params.maxDepth}, ` +
+                    `${((Date.now() - t0) / 1000).toFixed(1)}s)`
+            );
+
+            const row = {
+                model: "HistGradientBoostingRegressor",
+                feature: name,
+                params: found.params,
+                ...metrics,
+            };
+            results.push(row);
+            if (!best || metrics.mae < best.metrics.mae) {
+                best = { model: row.model, feature: name, params: found.params, make, metrics };
+            }
+        }
+    }
+
+    if (!best) throw new Error("No feature block could be used to train a model.");
+
+    // Refit on the whole training set and score the held-out fifth.
+    const block = featureBlocks[best.feature];
+    const model = best.make(best.params);
+    model.fit(ml.selectRows(block.matrix, split.train), ml.selectValues(y, split.train));
+
+    const Xtest = ml.selectRows(block.matrix, split.test);
+    const yTest = ml.selectValues(y, split.test);
+    const predicted = model.predict(Xtest);
+
+    let evaluation;
+    if (taskType === "classification") {
+        const labels = model.predictClasses(Xtest);
+        const m = ml.classificationMetrics(yTest, labels);
+        evaluation = {
+            taskType,
+            points: Array.from(predicted, (p, i) => ({ experimental: yTest[i], predicted: p })),
+            metrics: { r2: NaN, R2: NaN, mae: NaN, rmse: NaN },
+            classification: m,
+        };
+        log(id, `Performance on test set: accuracy ${m.accuracy.toFixed(3)}, F1 ${m.f1.toFixed(3)}`);
+    } else {
+        const m = ml.regressionMetrics(yTest, predicted);
+        evaluation = {
+            taskType,
+            points: Array.from(predicted, (p, i) => ({ experimental: yTest[i], predicted: p })),
+            metrics: m,
+        };
+        log(
+            id,
+            `Performance on test set (r2, R2, MAE, RMSE, max, MSE): ` +
+                `${m.r2.toFixed(3)} ; ${m.R2.toFixed(3)} ; ${m.mae.toFixed(3)} ; ` +
+                `${m.rmse.toFixed(3)} ; ${m.maxError.toFixed(3)} ; ${m.mse.toFixed(3)}`
+        );
+    }
+
+    return { results, best, model, split, y, evaluation };
+}
+
+/**
+ * Permutation importance over the descriptor block, which is the only one
+ * whose columns have names a human can read. Matches
+ * _save_feature_importance_plot / _train_interp_model_and_save_plot: Python
+ * also interprets a descriptor model rather than the fingerprint one.
+ */
+function computeImportance(id, featureBlocks, trained, taskType) {
+    const ml = WISP.ml;
+    const block = featureBlocks.descriptors;
+    const names = featureSet.descriptorNames();
+    if (!block || !block.width || !names.length) return [];
+
+    const Xtrain = ml.selectRows(block.matrix, trained.split.train);
+    const ytrain = ml.selectValues(trained.y, trained.split.train);
+
+    const interp =
+        taskType === "classification"
+            ? new WISP.trees.RandomForest({ nEstimators: 60, seed: 42, classifier: true })
+            : new WISP.trees.HistGradientBoostingRegressor({ seed: 42 });
+    interp.fit(Xtrain, ytrain);
+
+    const t0 = Date.now();
+    const importance = ml.permutationImportance(interp, Xtrain, ytrain, { repeats: 10, seed: 0 });
+    importance.sort((a, b) => b.mean - a.mean);
+
+    log(id, `permutation importance over ${names.length} descriptors (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+    for (const entry of importance.slice(0, 10)) {
+        log(id, `  ${names[entry.feature]}  ${entry.mean.toFixed(4)}`);
+    }
+
+    return importance.slice(0, 10).map((entry) => ({
+        name: names[entry.feature] || `feature_${entry.feature}`,
+        mean: entry.mean,
+        std: entry.std,
+        samples: entry.samples,
+    }));
 }
 
 // --------------------------------------------------------------- mock run
@@ -309,43 +467,32 @@ async function runJob(id, payload) {
     log(id, `Task type: ${taskType}`);
     log(id, `${mols.length} molecule(s) retained`);
 
-    // ---- stage 2: features (REAL) + model selection (MOCK)
+    // ---- stage 2: features and model training (REAL)
     report(id, stages[1], 0.2);
     log(id, `Starting step: ${stages[1]}`);
     log(id, "Computing feature blocks:");
-    const featureInfo = computeFeatures(id, mols);
 
-    await sleep(200);
-    const gridSearch = [];
-    for (const model of ["HistGradientBoostingRegressor", "RandomForestRegressor"]) {
-        for (const feature of ["RDK_Fingerprint", "descriptors"]) {
-            const mae = 0.4 + rng() * 1.2;
-            gridSearch.push({
-                model,
-                feature,
-                r2: Math.max(0, 1 - mae / 2.2),
-                R2: Math.max(0, 1 - mae / 2.3),
-                mae,
-                rmse: mae * 1.25,
-            });
-        }
-    }
-    gridSearch.sort((a, b) => a.mae - b.mae);
-    const best = gridSearch[0];
-    log(id, `Best Model: ${best.model} (MOCK)`);
-    log(id, `With a MAE of: ${best.mae.toFixed(4)} (MOCK)`);
-    log(id, `Feature: ${best.feature}`);
+    const wanted =
+        taskType === "classification"
+            ? ["Morgan_Fingerprint 2048Bit 2rad", "descriptors"]
+            : ["RDK_Fingerprint", "descriptors"];
+    const featureBlocks = computeFeatures(id, mols, wanted);
+
+    report(id, stages[1], 0.3);
+    log(id, "Searching models:");
+    const trained = trainModel(id, mols, featureBlocks, taskType);
+    const gridSearch = trained.results;
+    const evaluation = trained.evaluation;
+
+    log(id, `Best Model: ${trained.best.model}`);
+    log(id, `With a MAE of: ${trained.best.metrics.mae.toFixed(4)}`);
+    log(id, `Feature: ${trained.best.feature}`);
     log(id, ended(stages[1]));
 
-    const testSize = Math.max(1, Math.round(mols.length / 5));
-    const evaluation = {
-        taskType,
-        points: mols.slice(0, testSize).map((m) => ({
-            experimental: m.target,
-            predicted: m.target + (rng() - 0.5) * 2 * best.mae,
-        })),
-        metrics: { r2: best.r2, R2: best.R2, mae: best.mae, rmse: best.rmse },
-    };
+    const featureInfo = {};
+    for (const [name, block] of Object.entries(featureBlocks)) {
+        featureInfo[name] = { width: block.width, failed: block.failed.length };
+    }
 
     // ---- stage 3: atom attributions (MOCK values, real atom counts)
     report(id, stages[2], 0.45);
@@ -416,21 +563,7 @@ async function runJob(id, payload) {
     await sleep(100);
     log(id, ended(stages[5]));
 
-    const featureImportance = (featureSet.descriptorNames().length
-        ? featureSet.descriptorNames().slice(0, 10)
-        : ["CrippenClogP", "CrippenMR", "tpsa", "amw", "NumRotatableBonds"]
-    )
-        .map((name) => {
-            const r = ing.mulberry32(ing.hashString(name));
-            const mean = r() * 0.35;
-            return {
-                name,
-                mean,
-                std: mean * 0.3,
-                samples: Array.from({ length: 10 }, () => mean + (r() - 0.5) * mean * 0.8),
-            };
-        })
-        .sort((a, b) => b.mean - a.mean);
+    const featureImportance = computeImportance(id, featureBlocks, trained, taskType);
 
     const wispSummary = {
         taskType,

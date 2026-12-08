@@ -192,6 +192,105 @@
         eq(mmp.constantAtomCount("[*:1]CC", chem), 2);
     });
 
+    group("mmpdb / atom index resolution");
+
+    test("stripAttachmentLabels removes the mapped dummy", () => {
+        eq(mmp.stripAttachmentLabels("[*:1]c1ccccc1"), "c1ccccc1");
+        eq(mmp.stripAttachmentLabels("[*:1]C.[*:2]N"), "C.N");
+        eq(mmp.stripAttachmentLabels("CCO"), "CCO");
+    });
+
+    /**
+     * A fake chem adapter over an explicit graph: `matches` is what the
+     * substructure query returns, and the molblock is built so the neighbour
+     * lookup has something to walk.
+     */
+    function fakeChem(nAtoms, bondPairs, matches) {
+        const lines = ["", "", ""];
+        lines.push(
+            String(nAtoms).padStart(3, " ") +
+                String(bondPairs.length).padStart(3, " ") +
+                "  0  0  0  0  0  0  0  0999 V2000"
+        );
+        for (let i = 0; i < nAtoms; i++) {
+            lines.push("    0.0000    0.0000    0.0000 C   0  0");
+        }
+        for (const [a, b] of bondPairs) {
+            lines.push(
+                String(a + 1).padStart(3, " ") + String(b + 1).padStart(3, " ") + "  1  0"
+            );
+        }
+        lines.push("M  END");
+        const molblock = lines.join("\n");
+        return {
+            smilesToMolblock: () => molblock,
+            matchSmarts: () => matches,
+            heavyAtomCount: () => nAtoms,
+        };
+    }
+
+    test("the variable part is everything the constant does not cover", () => {
+        // 0-1-2-3, constant covers 0,1
+        const chem = fakeChem(4, [[0, 1], [1, 2], [2, 3]], [{ atoms: [0, 1] }]);
+        const out = mmp.resolveAtomIndices("CCCC", "[*:1]CC", chem);
+        deepEq(out.constant, [0, 1]);
+        deepEq(out.variable, [2, 3]);
+        eq(out.matched, true);
+        eq(out.ambiguous, false);
+    });
+
+    test("with several matches the one with a single external bond wins", () => {
+        // 0-1-2-3-4: the match {3,4} is terminal (one external bond),
+        // the match {1,2} sits in the middle (two external bonds).
+        const chem = fakeChem(
+            5,
+            [[0, 1], [1, 2], [2, 3], [3, 4]],
+            [{ atoms: [1, 2] }, { atoms: [3, 4] }]
+        );
+        const out = mmp.resolveAtomIndices("CCCCC", "[*:1]CC", chem);
+        deepEq(out.constant, [3, 4], "the terminal match is the attached one");
+        eq(out.ambiguous, false);
+    });
+
+    test("no qualifying match falls back instead of crashing", () => {
+        // Both candidate matches are internal, so none has exactly one
+        // external bond. Python raises here; we fall back and flag it.
+        const chem = fakeChem(
+            6,
+            [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]],
+            [{ atoms: [1, 2] }, { atoms: [3, 4] }]
+        );
+        const out = mmp.resolveAtomIndices("CCCCCC", "[*:1]CC", chem);
+        eq(out.ambiguous, true);
+        deepEq(out.constant, [1, 2], "falls back to the first match");
+    });
+
+    test("a multi-fragment constant contributes every piece", () => {
+        const chem = fakeChem(4, [[0, 1], [2, 3]], [{ atoms: [0, 1] }]);
+        const out = mmp.resolveAtomIndices("CC.CC", "[*:1]C.[*:2]C", chem);
+        eq(out.matched, true);
+    });
+
+    test("an unmatched constant leaves every atom variable", () => {
+        const chem = fakeChem(3, [[0, 1], [1, 2]], []);
+        const out = mmp.resolveAtomIndices("CCC", "[*:1]N", chem);
+        eq(out.matched, false);
+        deepEq(out.variable, [0, 1, 2]);
+    });
+
+    test("withNeighbours grows a set by one bond", () => {
+        const chem = fakeChem(4, [[0, 1], [1, 2], [2, 3]], []);
+        deepEq(mmp.withNeighbours("CCCC", [1], chem), [0, 1, 2]);
+        deepEq(mmp.withNeighbours("CCCC", [0], chem), [0, 1]);
+    });
+
+    test("resolvePairIndices resolves both members", () => {
+        const chem = fakeChem(4, [[0, 1], [1, 2], [2, 3]], [{ atoms: [0, 1] }]);
+        const out = mmp.resolvePairIndices("CCCC", "CCCC", "[*:1]CC", chem);
+        deepEq(out.first.variable, [2, 3]);
+        deepEq(out.second.variable, [2, 3]);
+    });
+
     group("mmpdb / output");
 
     test("toTsv emits the six columns create_MMPs.py reads", () => {

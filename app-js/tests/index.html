@@ -78,26 +78,46 @@
 
     <div id="results"></div>
 
-    <!-- dependencies, in load order -->
-    <script src="../vendor/d3.v7.min.js"></script>
-    <script src="../src/shared/protocol.js"></script>
-    <script src="../src/shared/ingest.js"></script>
-    <script src="../src/shared/molblock.js"></script>
-    <script src="../src/shared/standardize.js"></script>
-    <script src="../src/shared/features.js"></script>
-    <script src="../src/shared/mmpdb.js"></script>
-
-    <!-- harness, then suites -->
-    <script src="harness.js"></script>
-    <script src="ingest.tests.js"></script>
-    <script src="protocol.tests.js"></script>
-    <script src="molblock.tests.js"></script>
-    <script src="standardize.tests.js"></script>
-    <script src="features.tests.js"></script>
-    <script src="mmpdb.tests.js"></script>
-
     <script>
-        reportResults();
+        // Loaded dynamically, in order, with a cache-buster. A stale copy of a
+        // suite silently reports the previous run's results, which wasted real
+        // time once.
+        (async function () {
+            const files = [
+                "../vendor/d3.v7.min.js",
+                "../src/shared/protocol.js",
+                "../src/shared/ingest.js",
+                "../src/shared/molblock.js",
+                "../src/shared/standardize.js",
+                "../src/shared/features.js",
+                "../src/shared/mmpdb.js",
+                "../src/shared/ml.js",
+                "../src/shared/trees.js",
+
+                "harness.js",
+                "ingest.tests.js",
+                "protocol.tests.js",
+                "molblock.tests.js",
+                "standardize.tests.js",
+                "features.tests.js",
+                "mmpdb.tests.js",
+                "ml.tests.js",
+                "trees.tests.js",
+            ];
+            const stamp = Date.now();
+            for (const file of files) {
+                await new Promise((resolve, reject) => {
+                    const tag = document.createElement("script");
+                    tag.src = file + "?t=" + stamp;
+                    tag.onload = resolve;
+                    tag.onerror = () => reject(new Error("failed to load " + file));
+                    document.head.appendChild(tag);
+                });
+            }
+            reportResults();
+        })().catch((err) => {
+            document.getElementById("results").textContent = String(err);
+        });
     </script>
 </body>
 
