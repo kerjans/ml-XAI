@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Molecular XAI — WISP</title>
+    <title>Molecular XAI — WISP-WEB</title>
     <link rel="icon" type="image/svg+xml" sizes="21x21" href="assets/favicon.svg">
     <link rel="stylesheet" href="styles.css">
 
@@ -39,14 +39,14 @@
 
             <!-- Collapsed sidebar -->
             <div class="left-column-min" id="left-column-min">
-                <div class="logo-min" aria-hidden="true">WISP</div>
+                <div class="logo-min" aria-hidden="true">WISP<span class="logo-web">-WEB</span><span class="logo-version">v0.2</span></div>
                 <button type="button" class="collapsible" title="Expand sidebar"><span>+</span></button>
             </div>
 
             <!-- Expanded sidebar -->
             <div class="left-column-ext" id="left-column-ext">
                 <div class="logo">
-                    <span class="logo-mark">WISP</span>
+                    <span class="logo-mark">WISP<span class="logo-web">-WEB</span><span class="logo-version">v0.2</span></span>
                     <span class="logo-sub">Molecular XAI</span>
                 </div>
 
@@ -93,14 +93,30 @@
                     <select id="target-column"></select>
                 </div>
 
-                <label class="checkbox-row" for="skip_aa">Skip Atom Attributions
-                    <input type="checkbox" id="skip_aa">
-                </label>
+                <div class="option-block">
+                    <label class="checkbox-row" for="use_gnn">Include graph network
+                        <input type="checkbox" id="use_gnn" checked>
+                    </label>
 
-                <label class="checkbox-row" for="use_gnn"
-                       title="Adds a chemprop-style graph network to the model search. It is the slowest candidate by far.">Include graph network
-                    <input type="checkbox" id="use_gnn" checked>
-                </label>
+                    <span class="tooltip timer" tabindex="0" role="note"
+                          aria-label="Time consuming: details on hover">
+                        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+                            <circle cx="8" cy="9" r="5.6" fill="none" stroke="currentColor"
+                                    stroke-width="1.4"></circle>
+                            <path d="M8 5.8V9l2.3 1.6" fill="none" stroke="currentColor"
+                                  stroke-width="1.4" stroke-linecap="round"></path>
+                            <path d="M6.2 1.8h3.6" fill="none" stroke="currentColor"
+                                  stroke-width="1.4" stroke-linecap="round"></path>
+                        </svg>
+                        <span class="timer-label">time consuming</span>
+                        <span class="tooltip-text">Trains a graph neural network as an extra
+                            candidate. By far the slowest part of a run, and CPU-intensive on
+                            every core: <b>allow up to ~10 minutes per 1000 compounds</b>.
+                            Large molecules and machines with few cores are slower; small
+                            molecules on a fast machine take well under a minute.
+                            Untick to skip it.</span>
+                    </span>
+                </div>
 
                 <button id="submit-button" class="primary-button" disabled>Submit</button>
 

@@ -17,7 +17,7 @@ import * as db from "./db.js";
  * @property {string} smilesCol
  * @property {string} targetCol
  * @property {string} idCol
- * @property {boolean} skipAtomAttributions
+ * @property {boolean} skipAtomAttributions always false from the UI; see upload.js
  *
  * @typedef {object} Job
  * @property {string} id

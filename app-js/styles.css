@@ -83,6 +83,43 @@ body {
     letter-spacing: .14em;
 }
 
+/*
+ * The wordmark reads "WISP-WEB v0.2" in three steps of emphasis: WISP in
+ * white, -WEB in a vivid orange at the same size and weight so the two read
+ * as one name, and the version in a softer amber, smaller and raised, so it
+ * sits back as a badge. Two tones of one hue rather than two colours — the
+ * brighter one carries the name, the muted one labels it.
+ */
+.logo-web {
+    color: #ff9144;
+    letter-spacing: .1em;
+}
+
+/*
+ * The version, set into the wordmark. Warm amber against the navy so it
+ * registers without competing with the name, and a little lighter and
+ * smaller so the eye still lands on the name first.
+ */
+.logo-version {
+    color: #f0a858;
+    font-size: .45em;
+    font-weight: 600;
+    letter-spacing: .06em;
+    margin-left: .35em;
+    vertical-align: .55em;
+}
+
+.logo-min .logo-web {
+    letter-spacing: .2em;
+}
+
+.logo-min .logo-version {
+    font-size: .7em;
+    margin-left: 0;
+    margin-top: .5em;
+    vertical-align: baseline;
+}
+
 .logo-sub {
     display: block;
     font-size: 11px;
@@ -577,10 +614,86 @@ ul.gallery > li .mol-id {
     transition: opacity .3s;
 }
 
-.tooltip:hover .tooltip-text {
+.tooltip:hover .tooltip-text,
+.tooltip:focus-within .tooltip-text {
     visibility: visible;
     opacity: 1;
 }
+
+/*
+ * The clock beside "Include graph network". The option is on by default and
+ * is the slowest thing the app does, so it is worth a warning that reads
+ * before the run starts rather than after.
+ */
+.tooltip.timer {
+    display: inline-flex;
+    align-items: center;
+    color: #ffd27f;
+    opacity: 1;
+}
+
+/*
+ * The warning sits on its own line under the checkbox rather than beside it:
+ * the sidebar is narrow, and a clock tucked against the label read as
+ * decoration. With a word next to it there is something to aim at.
+ */
+.option-block {
+    position: relative;
+    margin: 4px 0 18px;
+}
+
+.option-block .checkbox-row {
+    margin: 0;
+}
+
+.tooltip.timer {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 5px;
+    color: #f0a858;
+    opacity: 1;
+    font-size: 11px;
+}
+
+/*
+ * Dotted underline: the long-standing convention for "there is more here if
+ * you hover", and quieter than a link.
+ */
+.timer-label {
+    border-bottom: 1px dotted currentColor;
+    letter-spacing: .02em;
+}
+
+.tooltip.timer:hover,
+.tooltip.timer:focus-visible {
+    color: #ffc07a;
+}
+
+.tooltip.timer:focus-visible {
+    outline: 2px solid #ffc07a;
+    outline-offset: 3px;
+    border-radius: 3px;
+}
+
+/*
+ * The sidebar scrolls (`overflow: auto`), so it clips anything hanging past
+ * its edge. The shared tooltip hangs off its icon, which is fine for the
+ * column labels but not here — it was cut off whichever side it opened on.
+ * This one is anchored to the block instead and spans it, so it always fits
+ * inside the column.
+ */
+.tooltip.timer .tooltip-text {
+    left: 0;
+    right: 0;
+    width: auto;
+    bottom: calc(100% + 8px);
+    text-align: left;
+    line-height: 1.45;
+}
+
+.checkbox-row .tooltip.timer { margin-left: 2px; }
 
 #overlay {
     position: fixed;
