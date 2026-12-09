@@ -72,6 +72,8 @@ export class AttributionService {
         this._dirty = false;
         /** @type {Map<string, Promise<void>>} */
         this._inFlight = new Map();
+        /** Incremented on every load() so stale worker batches cannot leak into a new job. */
+        this._session = 0;
     }
 
     /**
@@ -82,6 +84,7 @@ export class AttributionService {
      * @param {any} [cached] the `attributions` artifact, if already read
      */
     async load(jobId, result, cached) {
+        const session = ++this._session;
         this._jobId = jobId;
         this._spec = result && result.attributionModel;
         this._raw = new Map();
@@ -94,6 +97,7 @@ export class AttributionService {
         for (const m of (result && result.molecules) || []) this._molecules.set(m.id, m);
 
         const stored = cached === undefined ? (await db.artifactsFor(jobId)).attributions : cached;
+        if (session !== this._session) return;
         if (stored) {
             for (const [id, values] of stored.raw || []) this._raw.set(id, values);
             this._scale = stored.scale || null;
@@ -135,6 +139,7 @@ export class AttributionService {
         if (this._scale) return Promise.resolve(this._scale);
         if (this._calibrating) return this._calibrating;
 
+        const session = this._session;
         this._calibrating = (async () => {
             const all = Array.from(this._molecules.values());
             // Every k-th molecule rather than a random draw: the sample is then
@@ -143,7 +148,8 @@ export class AttributionService {
             const step = Math.max(1, Math.ceil(all.length / CALIBRATION_SAMPLE));
             const sample = all.filter((_, i) => i % step === 0);
 
-            await this._computeMissing(sample, onProgress);
+            await this._computeMissing(sample, onProgress, session);
+            if (session !== this._session) return null;
 
             const rows = [];
             for (const m of sample) {
@@ -172,7 +178,7 @@ export class AttributionService {
                 datasetSize: all.length,
             };
             this._dirty = true;
-            await this._persist();
+            await this._persist(session);
             return this._scale;
         })();
 
@@ -188,11 +194,15 @@ export class AttributionService {
      */
     async ensure(ids, onProgress) {
         if (!this.available) return new Map();
+        const session = this._session;
         await this.calibrate();
+        if (session !== this._session) return new Map();
 
         const wanted = ids.map((id) => this._molecules.get(id)).filter(Boolean);
-        await this._computeMissing(wanted, onProgress);
-        await this._persist();
+        await this._computeMissing(wanted, onProgress, session);
+        if (session !== this._session) return new Map();
+        await this._persist(session);
+        if (session !== this._session) return new Map();
 
         const out = new Map();
         for (const id of ids) {
@@ -215,7 +225,7 @@ export class AttributionService {
      * rather than computed twice — the gallery and the analytics panel ask for
      * overlapping sets all the time.
      */
-    async _computeMissing(molecules, onProgress) {
+    async _computeMissing(molecules, onProgress, session) {
         const todo = [];
         const waits = [];
         for (const m of molecules) {
@@ -235,7 +245,7 @@ export class AttributionService {
         for (let i = 0; i < todo.length; i += BATCH) batches.push(todo.slice(i, i + BATCH));
 
         let done = 0;
-        if (onProgress) onProgress(0, total);
+        if (onProgress && session === this._session) onProgress(0, total);
 
         // One in-flight batch per worker, refilled as each finishes, so every
         // worker stays busy without queueing the whole dataset at once.
@@ -243,45 +253,49 @@ export class AttributionService {
         let next = 0;
 
         const runLane = async () => {
-            while (next < batches.length) {
+            while (next < batches.length && session === this._session) {
                 const batch = batches[next++];
-                const settle = this._runBatch(batch);
+                const settle = this._runBatch(batch, session);
                 for (const m of batch) this._inFlight.set(m.id, settle);
                 try {
                     await settle;
                 } finally {
-                    for (const m of batch) this._inFlight.delete(m.id);
+                    if (session === this._session) {
+                        for (const m of batch) this._inFlight.delete(m.id);
+                    }
                 }
                 done += batch.length;
-                if (onProgress) onProgress(Math.min(done, total), total);
+                if (onProgress && session === this._session) onProgress(Math.min(done, total), total);
             }
         };
 
         await Promise.all(Array.from({ length: Math.min(lanes, batches.length) }, runLane));
         await Promise.all(waits);
-        this._dirty = true;
+        if (session === this._session) this._dirty = true;
     }
 
     /** @private */
-    async _runBatch(batch) {
+    async _runBatch(batch, session) {
+        const spec = this._spec;
         const rows = await this._pool.run(WISP.REQ.ATTRIBUTE, {
-            kind: this._spec.kind || "tree",
-            model: this._spec.model,
-            featureName: this._spec.featureName,
+            kind: spec.kind || "tree",
+            model: spec.model,
+            featureName: spec.featureName,
             molecules: batch.map((m) => ({ smiles: m.smiles, atoms: m.atoms })),
         });
+        if (session !== this._session) return;
         batch.forEach((m, i) => {
             if (rows[i]) this._raw.set(m.id, rows[i]);
         });
     }
 
     /** @private Write the cache back, so a reopened job costs nothing. */
-    async _persist() {
-        if (!this._dirty || !this._jobId) return;
+    async _persist(session) {
+        if (session !== this._session || !this._dirty || !this._jobId) return;
+        const jobId = this._jobId;
+        const payload = { raw: Array.from(this._raw.entries()), scale: this._scale };
         this._dirty = false;
-        await db.putArtifacts(this._jobId, {
-            attributions: { raw: Array.from(this._raw.entries()), scale: this._scale },
-        });
+        await db.putArtifacts(jobId, { attributions: payload });
     }
 }
 

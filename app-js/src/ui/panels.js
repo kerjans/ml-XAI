@@ -386,13 +386,17 @@ function offerAnalysis(host, inputs) {
     host.appendChild(status);
 
     button.addEventListener("click", async () => {
+        const token = wispToken;
+        const targetResult = wispResult;
         button.disabled = true;
         status.textContent = "attributing…";
         try {
             const started = Date.now();
             const values = await wispService.ensure(needed, (done, total) => {
+                if (token !== wispToken) return;
                 status.textContent = total ? `attributing ${done}/${total}…` : "attributing…";
             });
+            if (token !== wispToken || targetResult !== wispResult) return;
             status.textContent = "running the analysis…";
 
             const WISP = /** @type {any} */ (globalThis).WISP;
@@ -403,9 +407,10 @@ function offerAnalysis(host, inputs) {
                 testIds: new Set(inputs.testIds),
             });
 
+            if (token !== wispToken || targetResult !== wispResult) return;
             wispSummary = {
-                taskType: wispResult.taskType,
-                nMolecules: wispResult.nMolecules,
+                taskType: targetResult.taskType,
+                nMolecules: targetResult.nMolecules,
                 nPairs: analysis.rows.length,
                 nMixed: analysis.nMixed,
                 nUnresolved: inputs.nUnresolved,
@@ -416,8 +421,9 @@ function offerAnalysis(host, inputs) {
                 all: analysis.all,
                 rows: analysis.rows,
             };
-            renderWisp(wispResult);
+            renderWisp(targetResult);
         } catch (err) {
+            if (token !== wispToken) return;
             button.disabled = false;
             status.textContent = "failed: " + (err && err.message ? err.message : err);
         }
@@ -435,6 +441,15 @@ let wispService = null;
 let wispResult = null;
 /** Cached per job, so switching tabs does not recompute. */
 let wispSummary = null;
+/** Guards against an in-flight Δ-analysis overwriting a newly selected job. */
+let wispToken = 0;
+
+/** Invalidate any in-flight Δ-analysis when clearing the results panels. */
+export function clearWisp() {
+    wispToken++;
+    wispResult = null;
+    wispSummary = null;
+}
 
 /**
  * @param {any} result
@@ -442,6 +457,7 @@ let wispSummary = null;
  */
 export function renderWisp(result, attributionService) {
     if (result !== wispResult) {
+        wispToken++;
         wispResult = result;
         wispSummary = null;
     }

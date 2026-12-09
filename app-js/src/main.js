@@ -13,7 +13,7 @@ import * as jobsStore from "./state/jobs.js";
 import { initShell, onTabShown, showTab, el, placeholder } from "./ui/shell.js";
 import { initUpload, currentSelection } from "./ui/upload.js";
 import { renderJobList, setSelected } from "./ui/joblist.js";
-import { renderModels, renderEvaluation, renderImportance, renderWisp } from "./ui/panels.js";
+import { renderModels, renderEvaluation, renderImportance, renderWisp, clearWisp } from "./ui/panels.js";
 import { renderMMPOverview } from "./ui/mmp.js";
 import { setHeatmapData, renderHeatmaps } from "./ui/heatmaps.js";
 import { renderDataset } from "./ui/dataset.js";
@@ -27,6 +27,8 @@ let attributions;
 
 /** @type {string | null} */
 let selectedJobId = null;
+/** In-flight jobs, keyed by job id, so the user can cancel them. @type {Map<string, AbortController>} */
+const activeJobs = new Map();
 
 async function main() {
     initShell();
@@ -63,15 +65,35 @@ async function main() {
         if (panelId === "panel-dataset") renderDataset();
     });
 
+    await jobsStore.recoverInterrupted();
     await refresh();
     resetPanels();
     renderDataset();
 }
 
 function initJobListWiring() {
-    const deps = { onSelect: (jobId) => void selectJob(jobId) };
-    el("refresh-jobs").addEventListener("click", () => void renderJobList(deps));
-    return () => renderJobList(deps);
+    const refresh = () => renderJobList(deps);
+    const deps = {
+        onSelect: (jobId) => void selectJob(jobId),
+        onCancel: (jobId) => {
+            const controller = activeJobs.get(jobId);
+            if (controller) controller.abort();
+        },
+        onDelete: async (jobId) => {
+            const controller = activeJobs.get(jobId);
+            if (controller) controller.abort();
+            await jobsStore.destroy(jobId);
+            if (selectedJobId === jobId) {
+                selectedJobId = null;
+                setSelected(null);
+                await attributions.load("", null, null);
+                resetPanels();
+            }
+            await refresh();
+        },
+    };
+    el("refresh-jobs").addEventListener("click", () => void refresh());
+    return refresh;
 }
 
 function refreshSubmitState() {
@@ -94,12 +116,15 @@ async function submit(refresh) {
     showTab("panel-jobs");
 
     const WISP = /** @type {any} */ (globalThis).WISP;
+    const controller = new AbortController();
+    activeJobs.set(job.id, controller);
 
     try {
         const result = await pool.run(
             WISP.REQ.RUN_JOB,
             { text: selection.text, spec: selection.spec },
             {
+                signal: controller.signal,
                 onProgress: (stage, fraction) => {
                     job.progress = { stage, fraction };
                     void jobsStore.save(job).then(refresh);
@@ -117,12 +142,23 @@ async function submit(refresh) {
         await refresh();
         await selectJob(job.id);
     } catch (err) {
-        job.status = "failed";
-        job.logErr.push(String(err && err.message ? err.message : err));
-        await jobsStore.save(job);
-        await refresh();
-        console.error("Job failed.", err);
+        if (err && err.name === "AbortError") {
+            const existing = await jobsStore.load(job.id);
+            if (existing) {
+                job.status = "cancelled";
+                job.logOut.push("Job cancelled by user.");
+                await jobsStore.save(job);
+            }
+            await refresh();
+        } else {
+            job.status = "failed";
+            job.logErr.push(String(err && err.message ? err.message : err));
+            await jobsStore.save(job);
+            await refresh();
+            console.error("Job failed.", err);
+        }
     } finally {
+        activeJobs.delete(job.id);
         refreshSubmitState();
     }
 }
@@ -160,6 +196,7 @@ async function selectJob(jobId) {
 /** @param {string} [message] */
 function resetPanels(message) {
     const text = message || "Select a finished job to see its results.";
+    clearWisp();
     for (const id of ["panel-models", "panel-evaluation", "panel-importance", "panel-wisp", "panel-heatmaps"]) {
         placeholder(id, text);
     }
