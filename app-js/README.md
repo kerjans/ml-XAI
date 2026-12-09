@@ -158,13 +158,13 @@ the browser cache, so an edited file can keep running its old version with no
 visible sign. A deployed copy needs no server of its own — it is a file copy
 to any static host.
 
-- <http://localhost:8000/tests/> — **268 unit tests** over ingest, the worker
+- <http://localhost:8000/tests/> — **286 unit tests** over ingest, the worker
   protocol, molblock editing, standardization, featurization, descriptors,
   Gasteiger charges, mmpdb, the models, attributions and the Δ-analytics. No
   RDKit: the modules take injected callbacks, so the suite is instant and
   deterministic. Results land on `window.__testResults`.
 - <http://localhost:8000/tests/parity.html> — **the parity suite**: every
-  check against Python in one pass, currently **76/76 across 5 suites**. This
+  check against Python in one pass, currently **86/86 across 6 suites**. This
   is the page to open. It runs each suite in its own frame, one at a time,
   discarding each when it is done — four of the five load their own RDKit
   WebAssembly instance and keeping them all alive would cost far more memory
@@ -180,6 +180,7 @@ to any static host.
   | [mmp-parity.html](tests/mmp-parity.html) | `mmpdb.js` | the real `mmpdb 2.1` CLI, 163/163 pairs |
   | [attribution-parity.html](tests/attribution-parity.html) | `attribution.js` | `atom_attributor_vec`, element by element |
   | [wisp-parity.html](tests/wisp-parity.html) | `wisp.js` | `plotting_helper.py`, 45/45 |
+  | [mpnn-parity.html](tests/mpnn-parity.html) | `mpnn.js` | chemprop 2.2.0, forward pass to 2.6e-8 |
 
 - <http://localhost:8000/tests/bench-models.html> — model backend benchmark
   (Pyodide vs hand-written JS). The only page that touches a CDN.
@@ -251,6 +252,7 @@ src/
   shared/trees.js       histogram trees, forest, gradient boosting
   shared/attribution.js mutation-based atom attributions
   shared/wisp.js        the delta-attribution analytics
+  shared/mpnn.js        chemprop-style D-MPNN, a candidate in the model search
   chem/rdkit.js         RDKit loader + depiction helper (main thread)
   state/attributions.js on-demand attributions + the calibrated colour scale
   state/db.js           IndexedDB wrapper, replaces the per-job working_dir

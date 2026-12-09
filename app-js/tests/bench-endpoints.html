@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — model families across endpoints</title>
+    <link rel="stylesheet" href="parity.css">
+    <style>
+        td.best { color: #86f0a6; font-weight: 700; }
+        .muted { opacity: .6; }
+        progress { width: 260px; }
+    </style>
+</head>
+
+<body>
+    <h1>Model families across endpoints</h1>
+    <p class="sub">
+        Runs the real pipeline over each bundled regression dataset and reports what the model
+        search found: cross-validated MAE on the training split for each candidate, and the
+        metrics of the winner on the held-out fifth. The three families are
+        <strong>gradient boosting on the RDK fingerprint</strong>,
+        <strong>gradient boosting on the RDKit descriptors</strong>, and the
+        <strong>chemprop-style D-MPNN</strong> on the molecular graph. They are scored the same
+        way and the lowest MAE wins, so the graph network is picked when it deserves to be.
+    </p>
+    <p class="sub">
+        Rows are capped per dataset — the graph network is cross-validated, and at full size
+        the larger sets would take hours. Atom attributions are skipped here; they do not
+        affect which model wins. Results land on <code>window.__bench</code>.
+    </p>
+
+    <div id="status" class="summary running">starting…</div>
+    <div id="out"></div>
+
+    <!-- WISP.REQ and the stage list; the pool speaks that protocol. -->
+    <script src="../src/shared/protocol.js"></script>
+
+    <script type="module">
+        import { WorkerPool } from "../src/workers/pool.js";
+
+        const WORKER_URL = new URL("../src/workers/compute.worker.js", import.meta.url).href;
+        // Both are overridable from the query string, because a full sweep at
+        // full size takes the better part of an hour: ?cap=500&only=crippen,qm8
+        const params = new URLSearchParams(location.search);
+        const ROW_CAP = Number(params.get("cap")) || 1200;
+        const ONLY = (params.get("only") || "").split(",").filter(Boolean);
+
+        /** Each bundled regression endpoint, with the columns the app would infer. */
+        const ENDPOINTS = [
+            { name: "delaney (solubility)", file: "../../examples/delaney-processed.csv",
+              smiles: "smiles", target: "measured log solubility in mols per litre" },
+            { name: "fxa (pKi)", file: "../../datasets/fxa.csv",
+              smiles: "Smiles", target: "pKi" },
+            { name: "crippen (logP)", file: "../../datasets/crippen.csv",
+              smiles: "smiles", target: "exp" },
+            { name: "logP (logP)", file: "../../datasets/logP.csv",
+              smiles: "smiles", target: "exp" },
+            { name: "qm8 (E1-CC2)", file: "../../datasets/qm8_subset.csv",
+              smiles: "smiles", target: "E1-CC2" },
+        ];
+
+        const SELECTED = ONLY.length
+            ? ENDPOINTS.filter((e) => ONLY.some((o) => e.name.startsWith(o)))
+            : ENDPOINTS;
+
+        const statusEl = document.getElementById("status");
+        const outEl = document.getElementById("out");
+        const results = [];
+
+        /** Keep the header and the first `cap` data rows of a CSV. */
+        function capRows(text, cap) {
+            const lines = text.split(/\r?\n/);
+            const kept = [lines[0]];
+            for (let i = 1; i < lines.length && kept.length <= cap; i++) {
+                if (lines[i].trim()) kept.push(lines[i]);
+            }
+            return kept.join("\n");
+        }
+
+        (async function () {
+            const pool = new WorkerPool(WORKER_URL, 4);
+            await pool.ready();
+            const WISP = globalThis.WISP;
+
+            for (let i = 0; i < SELECTED.length; i++) {
+                const ep = SELECTED[i];
+                statusEl.className = "summary running";
+                statusEl.textContent = `${i + 1}/${SELECTED.length}: ${ep.name} — loading…`;
+                render();
+
+                let text;
+                try {
+                    text = await (await fetch(ep.file)).text();
+                } catch (err) {
+                    results.push({ ep, error: "could not load " + ep.file });
+                    continue;
+                }
+                const capped = capRows(text, ROW_CAP);
+
+                const started = Date.now();
+                try {
+                    const result = await pool.run(
+                        WISP.REQ.RUN_JOB,
+                        {
+                            text: capped,
+                            spec: {
+                                filename: ep.file,
+                                smilesCol: ep.smiles,
+                                targetCol: ep.target,
+                                idCol: null,
+                                skipAtomAttributions: true,
+                                useGnn: true,
+                            },
+                        },
+                        {
+                            onProgress: (stage, fraction) => {
+                                statusEl.textContent =
+                                    `${i + 1}/${SELECTED.length}: ${ep.name} — ${stage} ` +
+                                    `${Math.round(fraction * 100)}% ` +
+                                    `(${((Date.now() - started) / 1000).toFixed(0)}s)`;
+                            },
+                        }
+                    );
+                    results.push({
+                        ep,
+                        seconds: (Date.now() - started) / 1000,
+                        molecules: result.nMolecules,
+                        grid: result.gridSearch,
+                        evaluation: result.evaluation,
+                        // The winner is whichever candidate the search scored best;
+                        // read it off the grid rather than guessing a field name.
+                        winner: (result.gridSearch || [])
+                            .slice()
+                            .sort((a, b) => a.mae - b.mae)[0],
+                    });
+                } catch (err) {
+                    results.push({ ep, error: err && err.message ? err.message : String(err) });
+                }
+                render();
+            }
+
+            statusEl.className = "summary pass";
+            statusEl.textContent = `done — ${results.filter((r) => !r.error).length}/${SELECTED.length} endpoints (cap ${ROW_CAP})`;
+            window.__bench = results;
+            render();
+            pool.terminate();
+        })().catch((err) => {
+            statusEl.className = "summary fail";
+            statusEl.textContent = "failed: " + (err && err.message ? err.message : err);
+        });
+
+        const FAMILIES = [
+            { key: "RDK_Fingerprint", label: "GBT · RDK fingerprint" },
+            { key: "descriptors", label: "GBT · descriptors" },
+            { key: "molecular graph", label: "D-MPNN · graph" },
+        ];
+
+        function render() {
+            const rows = [
+                "<table><tr><th>endpoint</th><th>molecules</th>" +
+                FAMILIES.map((f) => `<th>${f.label}<br><span class="muted">CV MAE</span></th>`).join("") +
+                "<th>winner</th><th>test r²</th><th>test MAE</th><th>time</th></tr>",
+            ];
+            for (const r of results) {
+                if (r.error) {
+                    rows.push(
+                        `<tr><td>${r.ep.name}</td><td colspan="7" class="bad">${esc(r.error)}</td></tr>`
+                    );
+                    continue;
+                }
+                const byFeature = new Map((r.grid || []).map((g) => [g.feature, g]));
+                const maes = FAMILIES.map((f) => {
+                    const g = byFeature.get(f.key);
+                    return g && Number.isFinite(g.mae) ? g.mae : NaN;
+                });
+                const bestMae = Math.min(...maes.filter(Number.isFinite));
+                const cells = maes
+                    .map((m) =>
+                        Number.isFinite(m)
+                            ? `<td class="num${m === bestMae ? " best" : ""}">${m.toFixed(3)}</td>`
+                            : '<td class="num muted">—</td>'
+                    )
+                    .join("");
+                const ev = r.evaluation || {};
+                const m = ev.metrics || {};
+                rows.push(
+                    `<tr><td>${esc(r.ep.name)}</td><td class="num">${r.molecules}</td>${cells}` +
+                    `<td>${esc(r.winner ? r.winner.model : "—")}</td>` +
+                    `<td class="num">${Number.isFinite(m.r2) ? m.r2.toFixed(3) : "—"}</td>` +
+                    `<td class="num">${Number.isFinite(m.mae) ? m.mae.toFixed(3) : "—"}</td>` +
+                    `<td class="num">${r.seconds.toFixed(0)}s</td></tr>`
+                );
+            }
+            rows.push("</table>");
+            outEl.innerHTML = rows.join("");
+        }
+
+        function esc(s) {
+            return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+    </script>
+</body>
+
+</html>

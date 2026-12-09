@@ -692,6 +692,92 @@ The evaluation points had to start carrying their molecule: the worker emitted o
 work — the panel checks for the SMILES and simply does not attach a card when it is absent,
 rather than showing an empty one.
 
+### Phase 8a — a chemprop-style D-MPNN ✅ done
+
+`src/shared/mpnn.js` is a port of the model `WISP/chemprop.py` builds: chemprop 2.2.0 with
+every default left alone — `BondMessagePassing` (d_h 300, depth 3, ReLU), `MeanAggregation`,
+`RegressionFFN` (300→300→1), batch norm on, MSE, Adam under chemprop's Noam-like schedule, an
+80/20 split with the best-validation epoch kept. Shapes were read out of the installed package,
+not recalled: `W_i` 300×86 without bias, `W_h` 300×300 without bias, `W_o` 300×372 with bias.
+
+Messages live on directed bonds, and the message into `u→v` excludes what came back from `v` —
+the reverse-edge subtraction that makes it a *directed* MPNN. Gradients are written by hand;
+there is no autograd here, because the architecture is fixed and a tape would be more code and
+slower.
+
+**The architecture is exactly right.** Giving both implementations the same weights and the
+same molecules, the forward pass agrees with chemprop to **2.6 × 10⁻⁸** — float32 round-off.
+That check (`tests/mpnn-parity.html`, "network alone") is what pins the message recursion, the
+reverse-edge subtraction, the readout, the aggregation and the batch norm. The backward pass is
+checked against finite differences on every tensor, skipping the points where a step crosses a
+ReLU kink and no derivative exists.
+
+**The featurisation is not exactly right, and cannot be.** Three of chemprop's inputs are not
+in RDKit.js's molecule JSON. Ring membership is recoverable from `atomRings`; the other two are
+perceived:
+
+| | agreement with RDKit |
+|---|---|
+| atomic number, degree, charge, hydrogens, mass, aromaticity, ring membership | exact |
+| hybridization | **96.3%** |
+| bond conjugation | **91.6%** |
+
+Those feed a 3 × 10⁻³ difference in the output. The hybridization rule is the one
+`gasteiger.js` already arrived at — steric number, then promotion to SP2 for a conjugated
+lone-pair atom next to a carbon or aromatic neighbour. Two bugs found on the way: implicit
+hydrogens were missing from the bond-order sum, which turned every methyl carbon into SP3D
+(hybridization was 68% before that), and promotion was missing entirely.
+
+**Trained weights will not match chemprop's**, and no amount of care would change that:
+PyTorch's RNG cannot be reproduced in a browser, so the two never start from the same
+initialisation. Only the architecture and the featurisation are checkable, and both are.
+
+### The graph network in the model search ✅ done
+
+The D-MPNN is now a candidate alongside the two tree models, scored the same way —
+cross-validated MAE on the training split — and picked when it wins. Everything downstream
+works unchanged: attribution mutates atoms and asks for predictions, and does not care what is
+answering, so mutants pass through the graph network exactly as they passed through a tree. The
+serialised network goes to the attribution workers the same way the trees do. Verified
+end to end through a pool worker: correct per-atom counts, finite non-zero attributions.
+
+**Settings differ from chemprop's, deliberately and only in size.** `d_h` is 128 rather than
+300 and training runs 30 epochs rather than 50, with three cross-validation folds rather than
+five. Everything structural is chemprop's — depth 3, bond messages, mean aggregation, batch
+norm, Adam under the Noam-like schedule. Cost scales with the square of the width, and at
+300/50/5 the search alone would take over half an hour per dataset. The checkbox in the sidebar
+turns the whole candidate off; with it on, a delaney run goes from 24s to 125s.
+
+#### Measured across endpoints
+
+`tests/bench-endpoints.html` runs the real pipeline over each bundled regression dataset and
+reports what the search found. Cross-validated MAE, lower is better, winner in bold:
+
+| endpoint | molecules | GBT · RDK fingerprint | GBT · descriptors | D-MPNN · graph | winner's test r² |
+|---|---|---|---|---|---|
+| delaney (solubility) | 1109 | 0.771 | **0.556** | 0.581 | 0.894 |
+| fxa (pKi) | 938 | **0.567** | 0.742 | 0.661 | 0.484 |
+
+Two things stand out. The winner is **not the same family on both** — descriptors take
+solubility, the fingerprint takes pKi — which is the case for searching rather than picking one
+representation up front. And the graph network is **second on both**, never first: close on
+delaney (0.581 against 0.556), clearly better than descriptors on fxa but behind the
+fingerprint. At a fifth of chemprop's width and under half its training that is about what one
+would expect, and it is the honest result of the size cut above rather than a statement about
+D-MPNNs.
+
+**crippen, logP and qm8 were not measured.** The sweep needs roughly half an hour of
+uninterrupted compute and the browser pane only runs while it is being driven, so those three
+did not finish. Open the page to run them:
+`tests/bench-endpoints.html?cap=500&only=crippen,logP,qm8`.
+
+**On cost.** Measured on this machine, chemprop's exact defaults cost
+**4.0 s per epoch per 500 molecules** — about **445 s** for a 50-epoch run over delaney's 1109.
+Python does 5-fold cross-validation on top of that, which would be over half an hour. Worse,
+atom attribution calls the model ~82,000 times per run, and a D-MPNN at that price is not a
+model you can attribute by mutation. That is why the width and the schedule are cut for the in-app
+model rather than the model being left out. At d_h 64 an epoch is 0.26 s.
+
 ### Phase 7 — Parity harness ✅ done
 
 The fidelity claims above were each checkable before this, but only one page at a time, in five

@@ -241,12 +241,27 @@ button:active:not(.collapsible) {
     overflow: hidden;
 }
 
+/*
+ * Content width.
+ *
+ * The results column is a flex child of a full-width shell, so without a cap
+ * its contents stretch to whatever the window is. On a wide monitor that left
+ * a job row nearly two thousand pixels long and a tab strip floating in an
+ * expanse of empty blue. Both the tabs and the panels below them are held to
+ * the same measure so their left and right edges line up.
+ */
+:root {
+    --content-max: 1280px;
+}
+
 .tab-bar {
     flex: 0 0 auto;
     display: flex;
     flex-wrap: wrap;
     gap: 2px;
     padding: 8px 12px 0;
+    width: 100%;
+    max-width: var(--content-max);
 }
 
 .collapsiblex {
@@ -271,7 +286,10 @@ button:active:not(.collapsible) {
     min-height: 0;
     overflow-y: auto;
     padding: 16px;
+    width: 100%;
+    max-width: var(--content-max);
 }
+
 
 .panel {
     display: none;
@@ -419,10 +437,11 @@ table.perf tr:nth-child(even) td {
 /* ---------- heatmap gallery ---------- */
 
 ul.gallery {
-    --numcolumns: 4;
     --gap: .5em;
     display: grid;
-    grid-template-columns: repeat(var(--numcolumns), 1fr);
+    /* Columns are added as the width allows rather than the cells inflating:
+       a tile holds a fixed 220x180 depiction, so a wider cell is only padding. */
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
     gap: var(--gap);
     list-style: none;
 }
@@ -600,10 +619,6 @@ ul.gallery > li .mol-id {
 
     .left-column-ext {
         width: 100%;
-    }
-
-    ul.gallery {
-        --numcolumns: 2;
     }
 }
 
