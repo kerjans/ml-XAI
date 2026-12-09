@@ -12,11 +12,31 @@
  */
 
 import { smilesToSvg } from "../chem/rdkit.js";
+import * as hover from "./hovercard.js";
 
 /* global d3 */
 
 const ROW_HEIGHT = 30;
-const BANDWIDTH = 0.25;
+
+/**
+ * Data-adaptive Gaussian KDE bandwidth (Silverman's rule of thumb).
+ * A fixed bandwidth fails whenever a target is on a much larger or smaller
+ * scale than log-solubility (e.g. reaction yields 0–100% or tiny ΔpKi).
+ * @param {number[]} values
+ * @param {number} span
+ */
+function silvermanBandwidth(values, span) {
+    const finite = values.filter(Number.isFinite).sort((a, b) => a - b);
+    const n = finite.length;
+    if (n < 2) return Math.max(span * 0.04, 1e-4);
+    const std = d3.deviation(finite) || 0;
+    const q1 = d3.quantile(finite, 0.25) || 0;
+    const q3 = d3.quantile(finite, 0.75) || 0;
+    const iqr = q3 - q1;
+    const sigma = iqr > 0 && std > 0 ? Math.min(std, iqr / 1.34) : std || iqr / 1.34;
+    const bw = sigma > 0 ? 0.9 * sigma * Math.pow(n, -0.2) : span * 0.04;
+    return Math.max(bw, span * 0.015, 1e-4);
+}
 
 /** Size of each half of a transformation drawn on the y axis. */
 const FRAGMENT_W = 78;
@@ -136,12 +156,15 @@ export function renderMMPOverview(data) {
     groups.sort((a, b) => d3.mean(a.values) - d3.mean(b.values));
 
     const height = groups.length * ROW_HEIGHT + margin.top + margin.bottom;
-    svg.attr("height", height);
-    const width = +svg.attr("width");
+    const container = svg.node() && svg.node().parentElement;
+    const available = container ? container.clientWidth : 0;
+    const width = Math.max(540, Math.min(960, available > 0 ? available - 4 : 760));
+    svg.attr("width", width).attr("height", height);
 
     const allDiffs = data.map((d) => d.targetDiff);
     const extent = d3.extent(allDiffs);
     const span = (extent[1] - extent[0]) || 1;
+    const bandwidth = silvermanBandwidth(allDiffs, span);
 
     const x = d3
         .scaleLinear()
@@ -154,7 +177,7 @@ export function renderMMPOverview(data) {
         .range([margin.top, height - margin.bottom])
         .paddingInner(0.3);
 
-    const kde = kernelDensityEstimator(kernelGaussian(BANDWIDTH), x.ticks(100));
+    const kde = kernelDensityEstimator(kernelGaussian(bandwidth), x.ticks(100));
     const maxDensity = d3.max(groups, (g) => d3.max(kde(g.values), (d) => d[1])) || 1;
     const yScale = d3.scaleLinear().domain([0, maxDensity]).range([0, y.bandwidth()]);
 
@@ -169,8 +192,6 @@ export function renderMMPOverview(data) {
         .attr("text-anchor", "middle")
         .attr("font-size", 12)
         .text("Δ target (molecule 2 − molecule 1)");
-
-    const tooltip = d3.select("#tooltip");
 
     groups.forEach((g, i) => {
         const density = kde(g.values);
@@ -216,23 +237,18 @@ export function renderMMPOverview(data) {
             .style("cursor", "pointer")
             .on("mouseover", function (event, d) {
                 d3.select(this).transition().duration(150).attr("r", 6).attr("fill", "red");
-
-                const left = smilesToSvg(d.smiles1, { width: 150, height: 150 }) || "";
-                const right = smilesToSvg(d.smiles2, { width: 150, height: 150 }) || "";
-                tooltip
-                    .style("opacity", 1)
-                    .html(
-                        `<p style="margin:0">Δ target: ${d.targetDiff.toFixed(3)}</p>` +
-                            `<div style="display:flex;align-items:center">${left}` +
-                            `<span class="mmp-arrow">&rArr;</span>${right}</div>`
-                    )
-                    .style("left", `${event.pageX + 12}px`)
-                    .style("top", `${event.pageY - 20}px`);
-                tooltip.selectAll("svg").style("width", "150px").style("height", "150px");
+                hover.show(
+                    event,
+                    hover.pairCard(d, [
+                        ["transformation", d.rule || "—"],
+                        ["Δ target", d.targetDiff.toFixed(3)],
+                    ])
+                );
             })
+            .on("mousemove", (event) => hover.place(event))
             .on("mouseout", function () {
                 d3.select(this).transition().duration(150).attr("r", 3).attr("fill", "black");
-                tooltip.style("opacity", 0);
+                hover.hide();
             });
     });
 }

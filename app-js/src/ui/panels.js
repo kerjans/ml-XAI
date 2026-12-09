@@ -246,6 +246,7 @@ export function renderImportance(result) {
     wrap.style.background = "#fff";
     wrap.style.borderRadius = "4px";
     wrap.style.padding = "8px";
+    wrap.style.overflowX = "auto";
     host.appendChild(wrap);
 
     const width = 560;
@@ -261,24 +262,33 @@ export function renderImportance(result) {
     const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
     const w = width - margin.left - margin.right;
 
-    const x = d3
-        .scaleLinear()
-        .domain([0, d3.max(data, (d) => d.mean + d.std) || 1])
-        .range([0, w]);
+    const minVal = Math.min(0, d3.min(data, (d) => d.mean - d.std) || 0);
+    const maxVal = Math.max(0, d3.max(data, (d) => d.mean + d.std) || 0) || 1;
+    const x = d3.scaleLinear().domain([minVal, maxVal]).range([0, w]);
     const y = d3.scaleBand().domain(data.map((d) => d.name)).range([0, h]).padding(0.25);
 
     g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(5));
     g.append("g").call(d3.axisLeft(y));
+
+    if (minVal < 0) {
+        g.append("line")
+            .attr("x1", x(0))
+            .attr("x2", x(0))
+            .attr("y1", 0)
+            .attr("y2", h)
+            .attr("stroke", "#bbb")
+            .attr("stroke-dasharray", "3 2");
+    }
 
     const docs = (/** @type {any} */ (globalThis).WISP || {}).DESCRIPTOR_DOCS || {};
     /** A descriptor name says nothing on its own; the card says what it measures. */
     const describe = (d) => {
         const text = docs[d.name];
         return (
-            `<p class="hc-title">${d.name}</p>` +
-            `<p class="hc-doc">${
+            `<p class="hc-title">${hover.escapeHtml(d.name)}</p>` +
+            `<p class="hc-doc">${hover.escapeHtml(
                 text || "No description available for this descriptor."
-            }</p>` +
+            )}</p>` +
             `<div class="hc-row"><span>permutation importance</span>` +
             `<b>${d.mean.toFixed(4)} ± ${d.std.toFixed(4)}</b></div>`
         );
@@ -304,10 +314,10 @@ export function renderImportance(result) {
         .data(data)
         .join("rect")
         .attr("class", "bar")
-        .attr("x", 0)
+        .attr("x", (d) => x(Math.min(0, d.mean)))
         .attr("y", (d) => y(d.name))
         .attr("height", y.bandwidth())
-        .attr("width", (d) => x(d.mean))
+        .attr("width", (d) => Math.abs(x(d.mean) - x(0)))
         .attr("fill", "#2452ba")
         .attr("opacity", 0.75)
         .style("pointer-events", "none");
@@ -317,7 +327,7 @@ export function renderImportance(result) {
         .data(data)
         .join("line")
         .attr("class", "err")
-        .attr("x1", (d) => x(Math.max(0, d.mean - d.std)))
+        .attr("x1", (d) => x(d.mean - d.std))
         .attr("x2", (d) => x(d.mean + d.std))
         .attr("y1", (d) => y(d.name) + y.bandwidth() / 2)
         .attr("y2", (d) => y(d.name) + y.bandwidth() / 2)

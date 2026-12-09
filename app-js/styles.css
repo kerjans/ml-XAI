@@ -549,7 +549,7 @@ ul.gallery > li .mol-id {
 .chart-container {
     width: 100%;
     max-height: 600px;
-    overflow-y: auto;
+    overflow: auto;
     border: 1px solid #ccc;
     background-color: #fff;
     border-radius: 4px;
@@ -620,23 +620,6 @@ ul.gallery > li .mol-id {
     opacity: 1;
 }
 
-/*
- * The clock beside "Include graph network". The option is on by default and
- * is the slowest thing the app does, so it is worth a warning that reads
- * before the run starts rather than after.
- */
-.tooltip.timer {
-    display: inline-flex;
-    align-items: center;
-    color: #ffd27f;
-    opacity: 1;
-}
-
-/*
- * The warning sits on its own line under the checkbox rather than beside it:
- * the sidebar is narrow, and a clock tucked against the label read as
- * decoration. With a word next to it there is something to aim at.
- */
 .option-block {
     position: relative;
     margin: 4px 0 18px;
@@ -646,6 +629,17 @@ ul.gallery > li .mol-id {
     margin: 0;
 }
 
+.option-note {
+    font-size: 11px;
+    opacity: .75;
+    margin-top: 4px;
+}
+
+/*
+ * The clock beside "Include graph network". The warning sits on its own line
+ * under the checkbox rather than beside it: the sidebar is narrow, and a clock
+ * tucked against the label read as decoration.
+ */
 .tooltip.timer {
     position: static;
     display: inline-flex;

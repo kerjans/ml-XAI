@@ -95,8 +95,9 @@
 
                 <div class="option-block">
                     <label class="checkbox-row" for="use_gnn">Include graph network
-                        <input type="checkbox" id="use_gnn" checked>
+                        <input type="checkbox" id="use_gnn">
                     </label>
+                    <p class="option-note" id="gnn-note" hidden>Regression only — skipped for classification.</p>
 
                     <span class="tooltip timer" tabindex="0" role="note"
                           aria-label="Time consuming: details on hover">
@@ -110,11 +111,11 @@
                         </svg>
                         <span class="timer-label">time consuming</span>
                         <span class="tooltip-text">Trains a graph neural network as an extra
-                            candidate. By far the slowest part of a run, and CPU-intensive on
+                            regression candidate. By far the slowest part of a run, and CPU-intensive on
                             every core: <b>allow up to ~10 minutes per 1000 compounds</b>.
                             Large molecules and machines with few cores are slower; small
                             molecules on a fast machine take well under a minute.
-                            Untick to skip it.</span>
+                            Off by default; tick to include it.</span>
                     </span>
                 </div>
 
@@ -151,7 +152,7 @@
 
                     <div class="panel" id="panel-mmp">
                         <div class="chart-container">
-                            <svg width="700" height="300" id="mmp-overview"></svg>
+                            <svg height="300" id="mmp-overview"></svg>
                         </div>
                     </div>
 
