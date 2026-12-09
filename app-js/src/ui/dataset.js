@@ -17,6 +17,34 @@ let info = null;
 let validation = null;
 /** @type {{smilesCol: string, targetCol: string}} */
 let selection = { smilesCol: "", targetCol: "" };
+/** @type {((filename: string, text: string) => Promise<void>) | null} */
+let onLoadSample = null;
+
+const SAMPLES = [
+    {
+        file: "delaney_sample.csv",
+        title: "Delaney Solubility (ESOL)",
+        badge: "Regression · 250 molecules",
+        desc: "Measured aqueous log-solubility (logS) — classic quick benchmark with many matched pairs.",
+    },
+    {
+        file: "crippen_sample.csv",
+        title: "Crippen logP (Paper I)",
+        badge: "Regression · 250 molecules",
+        desc: "Additive lipophilicity benchmark used in Digital Discovery Part I to validate WISP locality.",
+    },
+    {
+        file: "ames_sample.csv",
+        title: "AMES Mutagenicity (Paper II)",
+        badge: "Classification · 250 molecules",
+        desc: "Binary mutagenicity endpoint from Digital Discovery Part II.",
+    },
+];
+
+/** @param {(filename: string, text: string) => Promise<void>} handler */
+export function setSampleLoader(handler) {
+    onLoadSample = handler;
+}
 
 /** @param {any} next */
 export function setDatasetInfo(next) {
@@ -41,10 +69,55 @@ export function renderDataset() {
     host.textContent = "";
 
     if (!info) {
-        const p = document.createElement("p");
-        p.className = "placeholder";
-        p.textContent = "No dataset loaded — drop a CSV or SDF file in the sidebar.";
-        host.appendChild(p);
+        const title = document.createElement("p");
+        title.className = "panel-title";
+        title.textContent = "Welcome to WISP-WEB";
+        host.appendChild(title);
+
+        const intro = document.createElement("p");
+        intro.className = "welcome-intro";
+        intro.textContent =
+            "Drop a CSV, TSV, or SDF file in the sidebar to begin — everything runs locally in your " +
+            "browser and no data is uploaded. Or load one of the bundled examples below:";
+        host.appendChild(intro);
+
+        const grid = document.createElement("div");
+        grid.className = "sample-grid";
+        for (const sample of SAMPLES) {
+            const card = document.createElement("button");
+            card.type = "button";
+            card.className = "sample-card";
+
+            const h = document.createElement("span");
+            h.className = "sample-title";
+            h.textContent = sample.title;
+
+            const badge = document.createElement("span");
+            badge.className = "sample-badge";
+            badge.textContent = sample.badge;
+
+            const desc = document.createElement("span");
+            desc.className = "sample-desc";
+            desc.textContent = sample.desc;
+
+            card.append(h, badge, desc);
+            card.addEventListener("click", async () => {
+                if (!onLoadSample) return;
+                card.disabled = true;
+                try {
+                    const url = new URL(`../../assets/samples/${sample.file}`, import.meta.url);
+                    const resp = await fetch(url);
+                    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                    const text = await resp.text();
+                    await onLoadSample(sample.file, text);
+                } catch (err) {
+                    card.disabled = false;
+                    host.appendChild(noteBanner(`Could not load ${sample.file}: ${err.message}`));
+                }
+            });
+            grid.appendChild(card);
+        }
+        host.appendChild(grid);
         return;
     }
 

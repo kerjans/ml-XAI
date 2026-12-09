@@ -99,6 +99,17 @@ export function closeOverlay() {
  * @param {string} text
  */
 export function showOverlay(title, text) {
+    const pre = document.createElement("pre");
+    pre.textContent = text && text.length ? text : "(empty)";
+    showOverlayContent(title, pre);
+}
+
+/**
+ * Show arbitrary DOM content in the modal overlay.
+ * @param {string} title
+ * @param {Node} content
+ */
+export function showOverlayContent(title, content) {
     const overlay = document.getElementById("overlay");
     const body = document.getElementById("overlayText");
     if (!overlay || !body) return;
@@ -110,9 +121,7 @@ export function showOverlay(title, text) {
     heading.textContent = title;
     body.appendChild(heading);
 
-    const pre = document.createElement("pre");
-    pre.textContent = text && text.length ? text : "(empty)";
-    body.appendChild(pre);
+    body.appendChild(content);
 
     const close = document.createElement("button");
     close.className = "closeButton";

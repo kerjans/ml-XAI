@@ -20,6 +20,8 @@ let autoFilledName = "";
 
 /** @type {number | undefined} */
 let validateTimer;
+/** @type {{pool: import("../workers/pool.js").WorkerPool, onReady: () => void} | null} */
+let uploadDeps = null;
 
 /**
  * @param {object} deps
@@ -27,6 +29,7 @@ let validateTimer;
  * @param {() => void} deps.onReady   called when the selection changes
  */
 export function initUpload(deps) {
+    uploadDeps = deps;
     const dropZone = el("datasetSetting");
     const status = el("file-status");
 
@@ -73,46 +76,58 @@ export function initUpload(deps) {
         };
 
         reader.onload = async () => {
-            currentText = String(reader.result || "");
-            currentFilename = file.name;
-
-            // Python overwrote the job name on every upload, which throws away
-            // a name the user typed. Overwrite only while the field still holds
-            // what we put there, so loading a second file updates it but an
-            // edited name survives.
-            const nameInput = /** @type {HTMLInputElement} */ (el("name-column"));
-            const base = file.name.includes(".") ? file.name.split(".").slice(0, -1).join(".") : file.name;
-            if (nameInput.value === "" || nameInput.value === autoFilledName) {
-                nameInput.value = base;
-                autoFilledName = base;
-            }
-
-            status.textContent = `inspecting ${file.name}…`;
-            try {
-                const WISP = /** @type {any} */ (globalThis).WISP;
-                const info = await deps.pool.run(WISP.REQ.GUESS_COLUMNS, { text: currentText });
-
-                fillSelectors(info);
-                setDatasetInfo(info);
-                syncSelection();
-                renderDataset();
-                showTab("panel-dataset");
-
-                const usable = info.validation ? info.validation.usable : 0;
-                status.textContent =
-                    `${file.name} — ${info.format}, ${info.nRows} rows, ` +
-                    `${info.columns.length} columns, ${usable} usable`;
-            } catch (err) {
-                status.textContent = `could not parse ${file.name}: ${err.message}`;
-                clearSelectors();
-                setDatasetInfo(null);
-                renderDataset();
-            }
-            deps.onReady();
+            await loadDatasetText(file.name, String(reader.result || ""));
         };
 
         reader.readAsText(file, "UTF-8");
     }
+}
+
+/**
+ * Load an already-read CSV/SDF string (used by both file uploads and bundled
+ * example datasets).
+ * @param {string} filename
+ * @param {string} text
+ */
+export async function loadDatasetText(filename, text) {
+    if (!uploadDeps) return;
+    const status = el("file-status");
+    currentText = text;
+    currentFilename = filename;
+
+    // Python overwrote the job name on every upload, which throws away
+    // a name the user typed. Overwrite only while the field still holds
+    // what we put there, so loading a second file updates it but an
+    // edited name survives.
+    const nameInput = /** @type {HTMLInputElement} */ (el("name-column"));
+    const base = filename.includes(".") ? filename.split(".").slice(0, -1).join(".") : filename;
+    if (nameInput.value === "" || nameInput.value === autoFilledName) {
+        nameInput.value = base;
+        autoFilledName = base;
+    }
+
+    status.textContent = `inspecting ${filename}…`;
+    try {
+        const WISP = /** @type {any} */ (globalThis).WISP;
+        const info = await uploadDeps.pool.run(WISP.REQ.GUESS_COLUMNS, { text: currentText });
+
+        fillSelectors(info);
+        setDatasetInfo(info);
+        syncSelection();
+        renderDataset();
+        showTab("panel-dataset");
+
+        const usable = info.validation ? info.validation.usable : 0;
+        status.textContent =
+            `${filename} — ${info.format}, ${info.nRows} rows, ` +
+            `${info.columns.length} columns, ${usable} usable`;
+    } catch (err) {
+        status.textContent = `could not parse ${filename}: ${err.message}`;
+        clearSelectors();
+        setDatasetInfo(null);
+        renderDataset();
+    }
+    uploadDeps.onReady();
 }
 
 /** Push the dropdown values into the dataset panel's view of the selection. */

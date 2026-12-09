@@ -208,7 +208,29 @@ select:focus {
     margin-top: auto;
     padding-top: 14px;
     font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sidebar-foot #engine-status {
     opacity: .7;
+}
+
+.foot-link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #cfddf9;
+    font-size: 11px;
+    text-decoration: underline;
+    cursor: pointer;
+    flex: none;
+}
+
+.foot-link:hover {
+    color: #fff;
 }
 
 /* ---------- buttons ---------- */
@@ -846,3 +868,98 @@ ul.gallery > li .mol-id {
 #tooltip .hc-pair { display: flex; align-items: center; margin-top: 4px; }
 #tooltip .hc-mol svg,
 #tooltip .hc-pair svg { width: 140px; height: 140px; }
+
+/* ---------- onboarding & about modal ---------- */
+
+.welcome-intro {
+    font-size: 13px;
+    line-height: 1.5;
+    max-width: 72ch;
+    margin-bottom: 14px;
+}
+
+.sample-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 12px;
+    max-width: 860px;
+}
+
+.sample-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    text-align: left;
+    background: #fff;
+    color: var(--ink);
+    border: 1px solid #b9cae8;
+    border-radius: 6px;
+    padding: 12px 14px;
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s;
+}
+
+.sample-card:hover {
+    border-color: var(--blue);
+    box-shadow: 0 2px 8px rgba(27, 63, 144, .12);
+}
+
+.sample-card:disabled {
+    opacity: .6;
+    cursor: wait;
+}
+
+.sample-title {
+    font-weight: 700;
+    font-size: 14px;
+    color: var(--navy);
+}
+
+.sample-badge {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--blue-mid);
+    background: #eef3fd;
+    padding: 2px 7px;
+    border-radius: 10px;
+}
+
+.sample-desc {
+    font-size: 12px;
+    line-height: 1.4;
+    color: #3d4b5c;
+}
+
+.about-heading {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--navy);
+    margin: 14px 0 6px;
+}
+
+.about-text {
+    font-size: 13px;
+    line-height: 1.5;
+    margin-bottom: 8px;
+}
+
+.about-list {
+    font-size: 13px;
+    line-height: 1.5;
+    padding-left: 20px;
+    margin-bottom: 10px;
+}
+
+.about-list li {
+    margin-bottom: 5px;
+}
+
+.about-bib {
+    background: #f4f7fc;
+    border: 1px solid #d5e0f2;
+    border-radius: 4px;
+    padding: 10px;
+    margin: 8px 0 10px;
+    font-size: 11px;
+}
