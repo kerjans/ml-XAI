@@ -24,6 +24,7 @@
 
 import { rdkit } from "../chem/rdkit.js";
 import { renderContourMap } from "./contour.js";
+import { downloadCsv, downloadSvg, exportButton, safeFilename } from "./export.js";
 
 /* global d3 */
 
@@ -154,7 +155,18 @@ export function renderHeatmaps() {
     const hi = document.createElement("span");
     legend.append(lo, swatch, hi);
 
-    bar.append(prev, label, next, rendererMenu(), legend);
+    const csvBtn = exportButton("Download Attributions CSV", () => {
+        const rows = [];
+        for (const entry of entries) {
+            const vals = service.peek(entry.id);
+            if (!vals) continue;
+            rows.push([entry.id, entry.smiles, JSON.stringify(vals.map((v) => Number(v.toFixed(6))))]);
+        }
+        downloadCsv("atom_attributions.csv", ["id", "smiles", "attributions"], rows);
+    });
+    csvBtn.title = "Download normalised attributions for all molecules attributed so far";
+
+    bar.append(prev, label, next, rendererMenu(), csvBtn, legend);
     host.appendChild(bar);
 
     const status = document.createElement("p");
@@ -316,6 +328,11 @@ async function fillPage(token, page, slots, els) {
             // up if it cannot recover it; fall back rather than show a gap.
             if (!markup) markup = renderMolecule(spec, vmax);
             figure.innerHTML = markup || "<p style='font-size:11px'>could not render</p>";
+            const dl = li.querySelector(".tile-download");
+            if (dl && markup) {
+                dl.hidden = false;
+                dl.onclick = () => downloadSvg(`${safeFilename(entry.id)}_attribution.svg`, markup);
+            }
         }
 
         els.status.textContent =
@@ -389,10 +406,22 @@ function tile(entry) {
     figure.appendChild(waiting);
     li.appendChild(figure);
 
+    const footer = document.createElement("div");
+    footer.className = "tile-foot";
+
     const id = document.createElement("div");
     id.className = "mol-id";
     id.textContent = entry.id;
-    li.appendChild(id);
+
+    const dl = document.createElement("button");
+    dl.type = "button";
+    dl.className = "tile-download";
+    dl.textContent = "SVG";
+    dl.title = "Download molecule heatmap as SVG";
+    dl.hidden = true;
+
+    footer.append(id, dl);
+    li.appendChild(footer);
 
     return li;
 }

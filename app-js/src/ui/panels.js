@@ -8,6 +8,7 @@
 
 import { noteBanner } from "./shell.js";
 import * as hover from "./hovercard.js";
+import { downloadCsv, downloadJson, downloadSvg, exportBar, exportButton } from "./export.js";
 
 /* global d3 */
 
@@ -58,6 +59,23 @@ export function renderModels(result) {
         table.appendChild(tr);
     }
     host.appendChild(table);
+
+    host.appendChild(
+        exportBar([
+            exportButton("Download CSV", () => {
+                const headers =
+                    result.taskType === "classification"
+                        ? ["Model_Type", "Feature", "Accuracy", "Precision", "Recall", "F1"]
+                        : ["Model_Type", "Feature", "r2", "R2", "MAE", "RMSE"];
+                const dataRows = rows.map((row) =>
+                    result.taskType === "classification"
+                        ? [row.model, row.feature, row.accuracy, row.precision, row.recall, row.f1]
+                        : [row.model, row.feature, row.r2, row.R2, row.mae, row.rmse]
+                );
+                downloadCsv("grid_search.csv", headers, dataRows);
+            }),
+        ])
+    );
 }
 
 // -------------------------------------------------------------- Evaluation
@@ -75,6 +93,17 @@ export function renderEvaluation(result) {
 
     if (ev.classification) {
         renderConfusion(host, ev.classification);
+        host.appendChild(
+            exportBar([
+                exportButton("Download Predictions CSV", () => {
+                    downloadCsv(
+                        "test_predictions.csv",
+                        ["id", "smiles", "experimental", "predicted_prob"],
+                        ev.points.map((p) => [p.id || "", p.smiles || "", p.experimental, p.predicted])
+                    );
+                }),
+            ])
+        );
         return;
     }
 
@@ -85,7 +114,7 @@ export function renderEvaluation(result) {
     wrap.style.display = "inline-block";
     host.appendChild(wrap);
 
-    scatter(wrap, ev.points.map((p) => [p.predicted, p.experimental, p]), {
+    const chartSvg = scatter(wrap, ev.points.map((p) => [p.predicted, p.experimental, p]), {
         xLabel: "predicted",
         yLabel: "experimental",
         legend: `r² = ${ev.metrics.r2.toFixed(2)}`,
@@ -109,6 +138,25 @@ export function renderEvaluation(result) {
         `r² ${ev.metrics.r2.toFixed(3)} · R2 ${ev.metrics.R2.toFixed(3)} · ` +
         `MAE ${ev.metrics.mae.toFixed(3)} · RMSE ${ev.metrics.rmse.toFixed(3)}`;
     host.appendChild(metrics);
+
+    host.appendChild(
+        exportBar([
+            exportButton("Download Predictions CSV", () => {
+                downloadCsv(
+                    "test_predictions.csv",
+                    ["id", "smiles", "experimental", "predicted", "error"],
+                    ev.points.map((p) => [
+                        p.id || "",
+                        p.smiles || "",
+                        p.experimental,
+                        p.predicted,
+                        p.predicted - p.experimental,
+                    ])
+                );
+            }),
+            exportButton("Download SVG", () => downloadSvg("evaluation_parity.svg", chartSvg.node())),
+        ])
+    );
 }
 
 /**
@@ -330,6 +378,19 @@ export function renderImportance(result) {
         .attr("text-anchor", "middle")
         .attr("font-size", 12)
         .text("permutation importance");
+
+    host.appendChild(
+        exportBar([
+            exportButton("Download CSV", () => {
+                downloadCsv(
+                    "feature_importance.csv",
+                    ["descriptor", "mean", "std"],
+                    (result.featureImportance || []).map((d) => [d.name, d.mean, d.std])
+                );
+            }),
+            exportButton("Download SVG", () => downloadSvg("feature_importance.svg", svg.node())),
+        ])
+    );
 }
 
 // -------------------------------------------------------------------- WISP
@@ -479,6 +540,55 @@ export function renderWisp(result, attributionService) {
         "faithful, the change they imply should track the change the model actually predicts — " +
         "and the atoms the two molecules share should explain none of it.";
     host.appendChild(intro);
+
+    host.appendChild(
+        exportBar([
+            exportButton("Download Pairs CSV", () => {
+                downloadCsv(
+                    "wisp_pairs.csv",
+                    [
+                        "id_1",
+                        "id_2",
+                        "smiles_1",
+                        "smiles_2",
+                        "transformation",
+                        "split",
+                        "delta_prediction",
+                        "delta_target",
+                        "delta_whole",
+                        "delta_fragment",
+                        "delta_constant",
+                    ],
+                    (s.rows || []).map((r) => [
+                        r.id1,
+                        r.id2,
+                        r.smiles1,
+                        r.smiles2,
+                        r.transformation,
+                        r.set,
+                        r.deltaPrediction,
+                        r.deltaTarget,
+                        r.deltaWhole,
+                        r.deltaFragment,
+                        r.deltaConstant,
+                    ])
+                );
+            }),
+            exportButton("Download Summary JSON", () => {
+                downloadJson("wisp_summary.json", {
+                    taskType: s.taskType,
+                    nMolecules: s.nMolecules,
+                    nPairs: s.nPairs,
+                    nMixed: s.nMixed,
+                    nUnresolved: s.nUnresolved,
+                    training: s.training,
+                    test: s.test,
+                    mixed: s.mixed,
+                    all: s.all,
+                });
+            }),
+        ])
+    );
 
     const grid = document.createElement("div");
     grid.style.display = "flex";
