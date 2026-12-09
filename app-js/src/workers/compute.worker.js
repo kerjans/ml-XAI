@@ -371,21 +371,89 @@ function computeFeatures(id, mols, wanted) {
 /**
  * The D-MPNN settings this app trains with.
  *
- * chemprop's own defaults are d_h 300 over 50 epochs. Measured here that is
- * 4.0 s per epoch per 500 molecules — about 7.5 minutes for one fit on
- * delaney, and the search cross-validates — so the width and the schedule are
- * cut. Everything structural is chemprop's: depth 3, bond messages, mean
- * aggregation, batch norm, the 300-wide head's shape, Adam under the Noam-like
- * schedule. Cost scales with the square of the width, so 128 is about a fifth
- * of 300 per epoch.
+ * chemprop's own defaults are d_h 300 over 50 epochs, which measured here is
+ * about 7.5 minutes for a single fit on delaney — and the search
+ * cross-validates. Everything structural is still chemprop's: depth 3, bond
+ * messages, mean aggregation, batch norm, Adam under the Noam-like schedule.
+ * What is cut is the size.
  *
- * This is a deliberate deviation and the only one. It costs accuracy on
- * larger datasets, which is visible in the benchmark table in ROADMAP.md.
+ * Width 64 with 45 epochs was chosen over 128 with 30 by measurement, not
+ * taste: on 900 delaney molecules with a fixed split, over six seeds, the two
+ * score 0.664 and 0.661 mean test MAE — indistinguishable — and the narrow
+ * one takes half the time. Cost scales with the square of the width, so
+ * halving it pays for the extra epochs with change to spare.
+ *
+ * Do not read single runs of this model. Between seed groups the *same*
+ * configuration swung from 0.637 to 0.686, which is wider than any difference
+ * between the configurations tried. Several promising-looking wins during the
+ * sweep were that noise.
+ *
+ * Batch size stays at 64. At 32 the mean MAE fell apart (0.80), because the
+ * batch is sharded across gradient workers and a 4-molecule shard is not
+ * enough for batch normalisation.
  */
-const GNN_OPTS = { hidden: 128, ffnHidden: 128, depth: 3, epochs: 30, batchSize: 64, seed: 6 };
+const GNN_OPTS = {
+    hidden: 64,
+    ffnHidden: 64,
+    depth: 3,
+    epochs: 45,
+    batchSize: 64,
+    warmupEpochs: 1,
+    seed: 6,
+};
 
-/** Train a D-MPNN on pre-built graphs, skipping any that failed to parse. */
-function trainGnn(graphs, targets, onEpoch) {
+/**
+ * How many gradient workers to train the graph network across.
+ *
+ * Nested workers are supported, so the job worker owns its own small pool
+ * rather than borrowing the attribution pool through the main thread. One core
+ * is left for this worker itself and one for the page.
+ */
+const GRAD_WORKERS = Math.max(1, Math.min(8, (self.navigator.hardwareConcurrency || 4) - 2));
+
+const GRAD_WORKER_URL = new URL("./grad.worker.js", self.location.href).href;
+
+/**
+ * A handle on one gradient worker: send a message, get the matching reply.
+ * Requests are tagged because several steps can be in flight across workers.
+ */
+function spawnGradWorker(graphs, targets, opts) {
+    const worker = new Worker(GRAD_WORKER_URL);
+    let seq = 0;
+    /** @type {Map<number, Function>} */
+    const pending = new Map();
+
+    worker.onmessage = (ev) => {
+        const resolve = pending.get(ev.data.id);
+        if (resolve) {
+            pending.delete(ev.data.id);
+            resolve(ev.data);
+        }
+    };
+
+    const send = (message, transfer) =>
+        new Promise((resolve) => {
+            const id = ++seq;
+            pending.set(id, resolve);
+            worker.postMessage(Object.assign({ id }, message), transfer || []);
+        });
+
+    return {
+        ready: send({ type: "init", graphs, targets, opts }),
+        setTargets: (targets) => send({ type: "targets", targets }),
+        step: (payload) => send(Object.assign({ type: "step" }, payload)),
+        predict: (payload) => send(Object.assign({ type: "predict" }, payload)).then((r) => r.predictions),
+        terminate: () => worker.terminate(),
+    };
+}
+
+/**
+ * Train a D-MPNN on pre-built graphs, skipping any that failed to parse.
+ *
+ * Training is spread across gradient workers when there is enough work to pay
+ * for the split; below that the messages cost more than they save.
+ */
+async function trainGnn(graphs, targets, onEpoch) {
     const keptGraphs = [];
     const keptTargets = [];
     graphs.forEach((g, i) => {
@@ -395,11 +463,26 @@ function trainGnn(graphs, targets, onEpoch) {
         }
     });
     if (keptGraphs.length < 10) return null;
-    return WISP.mpnn.train(
-        keptGraphs,
-        keptTargets,
-        Object.assign({}, GNN_OPTS, { onEpoch: onEpoch || null })
-    );
+
+    const opts = Object.assign({}, GNN_OPTS, { onEpoch: onEpoch || null });
+    if (GRAD_WORKERS < 2 || keptGraphs.length < 64) {
+        return WISP.mpnn.train(keptGraphs, keptTargets, opts);
+    }
+
+    const targetArray = Float64Array.from(keptTargets);
+    const workers = [];
+    try {
+        for (let i = 0; i < GRAD_WORKERS; i++) {
+            workers.push(spawnGradWorker(keptGraphs, targetArray, GNN_OPTS));
+        }
+        await Promise.all(workers.map((w) => w.ready));
+        return await WISP.mpnn.trainParallel(keptGraphs, keptTargets, opts, workers);
+    } catch (err) {
+        // A browser that refuses nested workers should still train, just slowly.
+        return WISP.mpnn.train(keptGraphs, keptTargets, opts);
+    } finally {
+        for (const w of workers) w.terminate();
+    }
 }
 
 /**
@@ -409,7 +492,7 @@ function trainGnn(graphs, targets, onEpoch) {
  * Three folds rather than five: at five this alone would outlast the rest of
  * the job several times over, and the number is only used to rank candidates.
  */
-function crossValidateGnn(id, mols, trainIdx, y, folds) {
+async function crossValidateGnn(id, mols, trainIdx, y, folds) {
     const nFolds = folds === undefined ? 3 : folds;
     const graphs = trainIdx.map((i) => graphFor(mols[i].smiles));
     const targets = trainIdx.map((i) => y[i]);
@@ -427,7 +510,7 @@ function crossValidateGnn(id, mols, trainIdx, y, folds) {
     for (let f = 0; f < nFolds; f++) {
         const testIdx = order.filter((_, k) => k % nFolds === f);
         const fitIdx = order.filter((_, k) => k % nFolds !== f);
-        const model = trainGnn(
+        const model = await trainGnn(
             fitIdx.map((i) => graphs[i]),
             fitIdx.map((i) => targets[i])
         );
@@ -444,7 +527,7 @@ function crossValidateGnn(id, mols, trainIdx, y, folds) {
     return WISP.ml.regressionMetrics(Float64Array.from(truth), Float64Array.from(preds));
 }
 
-function trainModel(id, mols, featureBlocks, taskType, spec) {
+async function trainModel(id, mols, featureBlocks, taskType, spec) {
     const ml = WISP.ml;
     const y = Float64Array.from(mols.map((m) => m.target));
     const split = ml.trainTestSplit(mols.length, 6);
@@ -505,7 +588,7 @@ function trainModel(id, mols, featureBlocks, taskType, spec) {
         // for regression, so neither does this.
         if (!spec || spec.useGnn !== false) {
             const t0 = Date.now();
-            const gnnMetrics = crossValidateGnn(id, mols, split.train, y);
+            const gnnMetrics = await crossValidateGnn(id, mols, split.train, y);
             if (gnnMetrics) {
                 results.push({ model: "D-MPNN", feature: "molecular graph", params: GNN_OPTS, ...gnnMetrics });
                 log(
@@ -534,7 +617,7 @@ function trainModel(id, mols, featureBlocks, taskType, spec) {
     let predicted;
     if (best.kind === "gnn") {
         log(id, `Refitting the D-MPNN on the full training split`);
-        model = trainGnn(
+        model = await trainGnn(
             split.train.map((i) => graphFor(mols[i].smiles)),
             split.train.map((i) => y[i]),
             (e, total) => report(id, WISP.STAGES[1], 0.3 + 0.1 * (e / total))
@@ -811,7 +894,7 @@ async function runJob(id, payload) {
 
     report(id, stages[1], 0.3);
     log(id, "Searching models:");
-    const trained = trainModel(id, mols, featureBlocks, taskType, spec);
+    const trained = await trainModel(id, mols, featureBlocks, taskType, spec);
     const gridSearch = trained.results;
     const evaluation = trained.evaluation;
 

@@ -158,7 +158,7 @@ the browser cache, so an edited file can keep running its old version with no
 visible sign. A deployed copy needs no server of its own — it is a file copy
 to any static host.
 
-- <http://localhost:8000/tests/> — **286 unit tests** over ingest, the worker
+- <http://localhost:8000/tests/> — **292 unit tests** over ingest, the worker
   protocol, molblock editing, standardization, featurization, descriptors,
   Gasteiger charges, mmpdb, the models, attributions and the Δ-analytics. No
   RDKit: the modules take injected callbacks, so the suite is instant and
@@ -259,6 +259,7 @@ src/
   state/jobs.js         job model
   workers/pool.js       worker pool, main-thread side
   workers/compute.worker.js   classic worker: adapters and stage sequencing
+  workers/grad.worker.js      gradient shard for data-parallel GNN training
   ui/shell.js           sidebar, tabs, overlay
   ui/upload.js          file input and column selectors
   ui/dataset.js         dataset preview, stats and warnings

@@ -778,6 +778,118 @@ atom attribution calls the model ~82,000 times per run, and a D-MPNN at that pri
 model you can attribute by mutation. That is why the width and the schedule are cut for the in-app
 model rather than the model being left out. At d_h 64 an epoch is 0.26 s.
 
+### Training the graph network across cores ✅ done
+
+The D-MPNN ran on one thread. It now trains data-parallel across gradient
+workers — the same arrangement as all-reduce on GPUs: the mini-batch is split,
+every worker computes the gradient of its own shard against identical weights,
+and the shards are averaged (weighted by size, so the result is the gradient of
+the mean over the whole batch) before one optimiser step. The weights live in
+one place, so replicas cannot drift.
+
+**The measurements that said it was worth doing**, before any of it was written:
+
+| | |
+|---|---|
+| compute per step (batch 64, d_h 128) | 124 ms |
+| parameter set | 274 KB |
+| round trip through a worker, copied | 0.38 ms |
+| round trip, transferred | 0.03 ms |
+
+Communication is a few percent of compute even at eight workers, so there was
+nothing to be clever about. Graphs are sent once at init, never per step;
+gradients come back as transferables.
+
+Nested workers are supported, so the job worker owns its own training pool
+rather than borrowing the attribution pool through the main thread.
+
+**Measured speedup**, same data and settings, only the worker count changing:
+
+| workers | shard | time | speedup | best validation loss |
+|---|---|---|---|---|
+| 1 (serial) | 64 | 2.00 s | — | 0.6786 |
+| 2 | 32 | 1.21 s | 1.65x | 0.6708 |
+| 4 | 16 | 0.86 s | 2.33x | 0.6744 |
+| 8 | 8 | 0.73 s | **2.72x** | 0.6809 |
+
+In the real pipeline, cross-validating the graph network on delaney went from
+**90.7 s to 30.9 s**.
+
+Scaling is sublinear and stops improving past four workers. Larger batches do
+not help — 3.08x at batch 128, 2.85x at 256 — so it is not per-step overhead
+but core throughput: this machine reports ten cores, and they are not equal.
+
+**Accuracy is unaffected by the split.** On a fixed dataset the validation loss
+is flat across shard sizes (the table above). This was worth checking carefully
+because batch normalisation sees only a shard — the compromise PyTorch's
+DataParallel makes, and the reason SyncBatchNorm exists. Synchronising it would
+cost one extra round trip of 2x128 floats per step, which is affordable; it is
+not done because the cost of not doing it did not show up.
+
+**Two bugs found on the way, both invisible from the outside:**
+
+- Workers were sent the **raw** targets while the model trains in standardised
+  space, so the loss was measured against a scale the model never predicts in.
+  The tell was that the result was *identical* for 2, 4 and 8 workers — a
+  sharding effect would vary with shard size.
+- The running variance kept for inference was the **average of the shards'
+  variances**, which drops the spread between the shard means. By the law of
+  total variance it is `Σ nᵢ(vᵢ + (mᵢ − M)²) / N`. Training looked perfectly
+  healthy throughout, because training uses the batch statistics and never
+  touches the running ones; only inference was wrong.
+
+The test harness gained async support in the process. `test()` previously
+called the function and recorded a pass if it did not throw — so an `async`
+test that rejected was recorded as a pass, since the rejection arrives long
+after the call returns. Verified by writing a deliberately failing async test
+and watching it fail.
+
+### Sizing the graph network by measurement ✅ done
+
+The in-app D-MPNN was 128 wide over 30 epochs. It is now **64 wide over 45
+epochs with a one-epoch warmup**, which on the same data takes half the time
+for the same accuracy.
+
+Scored on 900 delaney molecules with a fixed train/test split, mean test MAE
+over matched seeds:
+
+| configuration | mean MAE | sd | time | |
+|---|---|---|---|---|
+| d_h 128, 30 epochs (was) | 0.661 | 0.031 | 12.6 s | |
+| **d_h 64, 45 epochs, warmup 1** | **0.664** | **0.017** | **6.3 s** | **2.0x** |
+| d_h 96, 30 epochs | 0.662 | 0.023 | 7.9 s | dominated |
+| d_h 64, 30 epochs | 0.678 | 0.021 | 4.1 s | 3.1x, slightly worse |
+| d_h 64, 30 epochs, batch 32 | 0.803 | 0.024 | 4.4 s | much worse |
+| d_h 128, depth 2 | 0.729 | — | 8.6 s | depth is not the lever |
+
+Cost scales with the square of the width, so halving it pays for the extra
+epochs with change to spare. In the pipeline, cross-validating the graph
+network on delaney went from **30.9 s to 15.8 s** — and from 90.7 s before the
+work across cores, so **5.7x** in total.
+
+**The main thing this exercise taught is not to trust a single run.** Between
+seed groups the *same* configuration swung from 0.637 to 0.686 — wider than
+any difference between the configurations tried. Several apparent wins along
+the way were that noise and nothing else:
+
+- "d_h 64 matches the baseline" (0.650 against 0.642) — one seed each; over
+  four matched seeds it is 0.678 against 0.647, genuinely worse.
+- "Doubling the learning rate improves accuracy" (0.616 against 0.642) — on
+  four seeds that configuration averages 0.695 with a spread of 0.192, the
+  least stable thing tried.
+- "A shorter warmup helps" (0.651 against 0.664) — on three fresh seeds the
+  same configuration gives 0.678. It is kept because it does no harm, not
+  because it was shown to help.
+
+Everything in the table above is a mean over at least three seeds, and the two
+configurations that matter were run on six matched seeds.
+
+Two negative results worth keeping. **Depth is not a lever**: cutting the
+message passing from 3 to 2 hops costs more accuracy (0.729) than halving the
+width does, for less time. And **batch 32 collapses** (0.803), because the
+batch is sharded across gradient workers and a 4-molecule shard is too small
+for batch normalisation — the same shard-size effect that was invisible at 8.
+
 ### Phase 7 — Parity harness ✅ done
 
 The fidelity claims above were each checkable before this, but only one page at a time, in five
