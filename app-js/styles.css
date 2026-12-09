@@ -606,3 +606,30 @@ ul.gallery > li .mol-id {
         --numcolumns: 2;
     }
 }
+
+/* A gallery cell whose attributions are still being computed. Sized like a
+   rendered molecule so the grid does not jump when one lands. */
+.tile-waiting {
+    width: 220px;
+    height: 180px;
+    border-radius: 4px;
+    background: linear-gradient(100deg, #eef2f8 30%, #e2e9f4 50%, #eef2f8 70%);
+    background-size: 220% 100%;
+    animation: tile-shimmer 1.4s linear infinite;
+}
+
+@keyframes tile-shimmer {
+    from { background-position: 180% 0; }
+    to { background-position: -80% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tile-waiting { animation: none; }
+}
+
+.gallery-status {
+    font-size: 12px;
+    color: #4a5a6a;
+    margin: 6px 0 10px;
+    min-height: 1.2em;
+}

@@ -11,9 +11,15 @@
  *   - vmin = -vmax, weights clipped into [vmin, vmax]
  *   - diverging #10384f -> white -> #9C0D38
  *
- * Not yet ported (phase 4): RDKit's similarity-map Gaussian field. Atoms are
- * highlighted individually here, which reads cleanly but is not the same
- * picture as the Python version.
+ * Not ported: RDKit's similarity-map Gaussian field. Atoms are highlighted
+ * individually here, which reads cleanly but is not the same picture as the
+ * Python version.
+ *
+ * Attributions are computed on demand, a page at a time, by
+ * src/state/attributions.js — the whole-dataset pass cost 44s and nobody looks
+ * at seventy pages. The dataset-wide colour scale comes from that module's
+ * calibration sample rather than from every molecule, so it is fixed from the
+ * first page onward and tiles never silently recolour.
  */
 
 import { rdkit } from "../chem/rdkit.js";
@@ -28,10 +34,18 @@ const POS = "#9C0D38";
 let currentPage = 0;
 /** @type {any} */
 let currentResult = null;
+/** @type {any} */
+let service = null;
+/** Guards against a slow page landing after the user has moved on. */
+let renderToken = 0;
 
-/** @param {any} result */
-export function setHeatmapData(result) {
+/**
+ * @param {any} result
+ * @param {any} [attributionService]
+ */
+export function setHeatmapData(result, attributionService) {
     currentResult = result;
+    service = attributionService || null;
     currentPage = 0;
 }
 
@@ -40,24 +54,34 @@ export function renderHeatmaps() {
     if (!host) return;
     host.textContent = "";
 
-    if (!currentResult || !currentResult.heatmaps || !currentResult.heatmaps.length) {
+    const entries = (currentResult && currentResult.molecules) || [];
+    if (!currentResult || !entries.length) {
         const p = document.createElement("p");
         p.className = "placeholder";
         p.textContent = "No atom contributions — select a finished job.";
         host.appendChild(p);
         return;
     }
+    if (!service || !service.available) {
+        const p = document.createElement("p");
+        p.className = "placeholder";
+        p.textContent =
+            "Atom attributions were skipped for this job. Submit it again with the box " +
+            "unticked to compute them.";
+        host.appendChild(p);
+        return;
+    }
 
-    const entries = currentResult.heatmaps;
+    const token = ++renderToken;
     const nPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
     currentPage = Math.min(currentPage, nPages - 1);
+    const start = currentPage * PAGE_SIZE;
+    const page = entries.slice(start, start + PAGE_SIZE);
 
     const title = document.createElement("p");
     title.className = "panel-title";
     title.textContent = `Atom contributions — ${entries.length} molecule(s)`;
     host.appendChild(title);
-
-    const vmax = computeVmax(entries, currentResult.taskType);
 
     // --- controls
     const bar = document.createElement("div");
@@ -88,39 +112,90 @@ export function renderHeatmaps() {
     const legend = document.createElement("div");
     legend.className = "legend-wrap";
     const lo = document.createElement("span");
-    lo.textContent = (-vmax).toFixed(2);
     const swatch = document.createElement("div");
     swatch.className = "legend-bar";
     const hi = document.createElement("span");
-    hi.textContent = vmax.toFixed(2);
     legend.append(lo, swatch, hi);
 
     bar.append(prev, label, next, legend);
     host.appendChild(bar);
 
-    // --- grid
+    const status = document.createElement("p");
+    status.className = "gallery-status";
+    host.appendChild(status);
+
+    // --- grid, drawn empty and filled in as attributions arrive
     const list = document.createElement("ul");
     list.className = "gallery";
-
-    const start = currentPage * PAGE_SIZE;
-    for (const entry of entries.slice(start, start + PAGE_SIZE)) {
-        list.appendChild(tile(entry, vmax));
+    /** @type {Map<string, HTMLElement>} */
+    const slots = new Map();
+    for (const entry of page) {
+        const li = tile(entry);
+        slots.set(entry.id, li);
+        list.appendChild(li);
     }
     host.appendChild(list);
+
+    void fillPage(token, page, slots, { status, lo, hi });
 }
 
 /**
- * vmax exactly as the Python version computes it.
- * @param {Array<{attributions: number[]}>} entries
- * @param {string} taskType
+ * Compute this page's attributions and draw them.
+ *
+ * Calibration happens once per job and is reported separately, because the
+ * first page is the only one that waits for it and a silent few seconds looks
+ * like a hang.
  */
-function computeVmax(entries, taskType) {
-    if (taskType === "classification") return 0.7;
-    const perMolMax = entries.map((e) =>
-        e.attributions.length ? Math.max(...e.attributions.map((v) => Math.abs(v || 0))) : 0
-    );
-    const v = d3.quantile(perMolMax.slice().sort(d3.ascending), 0.7);
-    return v && v > 0 ? v : 1;
+async function fillPage(token, page, slots, els) {
+    const live = () => token === renderToken;
+
+    try {
+        if (!service.scale) {
+            els.status.textContent = "calibrating the colour scale…";
+            await service.calibrate((done, total) => {
+                if (live()) {
+                    els.status.textContent = `calibrating the colour scale… ${done}/${total}`;
+                }
+            });
+        }
+        if (!live()) return;
+
+        const vmax = currentResult.taskType === "classification" ? 0.7 : service.scale.vmax;
+        els.lo.textContent = (-vmax).toFixed(2);
+        els.hi.textContent = vmax.toFixed(2);
+
+        const pending = page.filter((e) => !service.peek(e.id)).length;
+        if (pending) els.status.textContent = `attributing ${pending} molecule(s)…`;
+
+        const values = await service.ensure(
+            page.map((e) => e.id),
+            (done, total) => {
+                if (live() && total) els.status.textContent = `attributing ${done}/${total}…`;
+            }
+        );
+        if (!live()) return;
+
+        for (const entry of page) {
+            const li = slots.get(entry.id);
+            const attributions = values.get(entry.id);
+            if (!li || !attributions) continue;
+            const figure = li.querySelector(".zoomable");
+            if (figure) {
+                figure.innerHTML =
+                    renderMolecule({ smiles: entry.smiles, attributions }, vmax) ||
+                    "<p style='font-size:11px'>could not render</p>";
+            }
+        }
+
+        els.status.textContent =
+            `${service.count}/${service.total} molecules attributed so far · ` +
+            `scale from a ${service.scale.sampleSize}-molecule sample`;
+    } catch (err) {
+        if (live()) {
+            els.status.textContent =
+                "could not attribute this page: " + (err && err.message ? err.message : err);
+        }
+    }
 }
 
 /**
@@ -170,15 +245,17 @@ function moleculeColors(attributions, vmax) {
 }
 
 /**
- * @param {{id: string, smiles: string, attributions: number[]}} entry
- * @param {number} vmax
+ * One gallery cell, drawn before its attributions exist.
+ * @param {{id: string, smiles: string}} entry
  */
-function tile(entry, vmax) {
+function tile(entry) {
     const li = document.createElement("li");
 
     const figure = document.createElement("div");
     figure.className = "zoomable";
-    figure.innerHTML = renderMolecule(entry, vmax) || "<p style='font-size:11px'>could not render</p>";
+    const waiting = document.createElement("div");
+    waiting.className = "tile-waiting";
+    figure.appendChild(waiting);
     li.appendChild(figure);
 
     const id = document.createElement("div");

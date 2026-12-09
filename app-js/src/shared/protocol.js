@@ -20,7 +20,13 @@
         GUESS_COLUMNS: "guessColumns",
         VALIDATE_SELECTION: "validateSelection",
         RUN_JOB: "runJob",
-        /** Attribute a slice of molecules with an already-trained model. */
+        /**
+         * Attribute a slice of molecules with an already-trained model.
+         *
+         * Attribution is not part of a job: it is driven from the main thread,
+         * on demand, for the molecules actually being looked at. See
+         * src/state/attributions.js.
+         */
         ATTRIBUTE: "attribute",
     };
 
@@ -31,16 +37,7 @@
         LOG: "log",
         RESULT: "result",
         ERROR: "error",
-        /**
-         * A worker asking the main thread to run work on the *other* pool
-         * workers. A job occupies one worker for its whole life, so the only
-         * way for it to use the idle ones is to ask the thread that owns them.
-         */
-        DELEGATE: "delegate",
     };
-
-    /** Main thread -> worker, answering a DELEGATE. */
-    WISP.DELEGATE_RESULT = "delegateResult";
 
     /** Pipeline stages, named as in the Python LogStep output. */
     WISP.STAGES = [

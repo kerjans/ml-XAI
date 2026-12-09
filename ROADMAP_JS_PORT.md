@@ -573,6 +573,50 @@ Still open from the original plan: the MMP ridgeline chart's `target_diff` is
 against their own Python sources; the sign difference is labelled in the UI rather than
 unified, so neither diverges from Python.
 
+### Phase 4c — attributions on demand ✅ done
+
+Attribution was still the dominant cost of a run: 44s of 68s even spread across the pool. Worse,
+nearly all of it was wasted. The gallery shows sixteen molecules at a time, and nobody pages
+through seventy screens of them.
+
+So nothing is attributed until something needs it. The gallery asks for the page it is about to
+draw; the Δ-analytics panel asks for the molecules in matched pairs, and only when the user
+clicks. Results are cached in memory and in IndexedDB, so a molecule is attributed once per job
+and never again — reopening a job keeps everything already computed.
+
+| | before | after |
+|---|---|---|
+| job completes | 68.1 s | **24.0 s** |
+| first gallery page | (included) | 4.2 s calibration + 0.5 s |
+| later page, uncached | — | **0.48 s** |
+| later page, cached | — | **0.10 s** |
+| Δ-analytics | (included) | 25 s, only when asked |
+
+**The part that is not simply "compute it later."** Two quantities in the Python original are
+properties of the whole dataset, not of one molecule: **σ**, the pooled standard deviation every
+attribution is divided by, and **vmax**, the 70th percentile of each molecule's largest absolute
+attribution, which sets the colour scale. Computing those lazily is impossible, and recomputing
+them as molecules arrive would mean a molecule you already looked at silently changing colour
+behind you.
+
+Both are therefore estimated once from a **calibration sample** — every k-th molecule, so the
+sample spans the dataset and is identical on every run — and then held fixed. Measured against
+the old whole-dataset pass: **σ = 0.6459 from 139 molecules against 0.6426 from all 1109, 0.5%
+apart.**
+
+That 0.5% is the *entire* numerical difference, and it lands in exactly one reported number.
+Every r² is a squared correlation and every sign accuracy is a threshold at zero, so both are
+scale-invariant and come out bit-identical: training 0.62 / 0.75, test 0.82 / 0.89, sign accuracy
+75.6% / 83.0% and 71.1% / 84.2%, all unchanged. The constant-term σ, which is an absolute
+quantity, moves from 6.28 to 6.25. Stated plainly: σ and vmax are estimates now where they were
+exact before, and nothing else changed.
+
+Two things fell out of this. The delegation channel added for the parallel pass is **gone** —
+it existed so a job worker could borrow the idle workers, and now that attribution is driven
+from the main thread there is no one to borrow from, and it can use all four workers rather than
+three. And the batch size is 4 rather than 24, because the latency that matters is one gallery
+page: at 24 a page was a single batch on a single worker while the other three idled.
+
 ### Phase 7 — Parity harness ✅ done
 
 The fidelity claims above were each checkable before this, but only one page at a time, in five

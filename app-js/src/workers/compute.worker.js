@@ -521,30 +521,7 @@ function makeSmilesPredictor(trained, onPredicted) {
     };
 }
 
-// ------------------------------------------------------------- delegation
-
-let delegateSeq = 0;
-/** @type {Map<number, {resolve: Function, reject: Function}>} */
-const pendingDelegations = new Map();
-
-/**
- * Ask the main thread to run something on the *other* pool workers.
- *
- * A job holds one worker for its entire life, so the idle workers are
- * unreachable from here without going through the thread that owns them.
- * Resolves to null when nothing was free to help, which callers treat as
- * "do it locally".
- *
- * @param {any} payload
- * @returns {Promise<any>}
- */
-function delegate(payload) {
-    const requestId = ++delegateSeq;
-    return new Promise((resolve, reject) => {
-        pendingDelegations.set(requestId, { resolve, reject });
-        self.postMessage({ type: WISP.RES.DELEGATE, requestId, payload });
-    });
-}
+// ------------------------------------------------------- on-demand work
 
 /**
  * Attribute one slice of molecules with a model that was trained elsewhere.
@@ -582,103 +559,6 @@ function attributeSlice(payload) {
     });
     // Float64Array survives structured clone; plain arrays keep it simple.
     return attributions.map((row) => Array.from(row));
-}
-
-/**
- * The WISP question: does the attribution explain what the model predicts?
- *
- * Resolves which atoms each pair actually differs in, then hands the pure
- * arithmetic to src/shared/wisp.js. Everything chemical happens here; nothing
- * chemical happens there.
- *
- * @param {number} id job id, for logging
- * @param {any} ctx pairs, heatmaps, mols, trained, targetById, predictionById
- */
-function runAnalytics(id, ctx) {
-    const empty = {
-        taskType: ctx.taskType,
-        nMolecules: ctx.mols.length,
-        nPairs: 0,
-        available: false,
-        reason: "",
-    };
-
-    if (!ctx.heatmaps.length) {
-        empty.reason = "atom attributions were skipped, so there is nothing to compare";
-        return empty;
-    }
-    if (!ctx.pairs.length) {
-        empty.reason = "no matched molecular pairs were found in this dataset";
-        return empty;
-    }
-
-    const attributions = new Map(ctx.heatmaps.map((h) => [h.id, h.attributions]));
-    const testIds = new Set(ctx.trained.split.test.map((row) => ctx.mols[row].id));
-
-    // Which atoms differ between the two molecules of each pair. This is the
-    // one genuinely chemical step: the constant SMILES is matched back onto
-    // both sides, and whatever it does not cover is the variable part.
-    let unresolved = 0;
-    const resolved = [];
-    for (const pair of ctx.pairs) {
-        const idx = WISP.mmpdb.resolvePairIndices(pair.smiles1, pair.smiles2, pair.constant, chem);
-        if (!idx.first.matched || !idx.second.matched) {
-            unresolved++;
-            continue;
-        }
-        resolved.push({
-            id1: pair.id1,
-            id2: pair.id2,
-            smiles1: pair.smiles1,
-            smiles2: pair.smiles2,
-            transformation: pair.transformation,
-            variable1: idx.first.variable,
-            constant1: idx.first.constant,
-            variable2: idx.second.variable,
-            constant2: idx.second.constant,
-        });
-    }
-    if (unresolved) {
-        log(id, `${unresolved} pair(s) had no usable constant match and were left out`, "err");
-    }
-
-    const analysis = WISP.wisp.analyse(resolved, {
-        attributions,
-        predictions: ctx.predictionById,
-        targets: ctx.targetById,
-        testIds,
-    });
-
-    const pct = (v) => (Number.isFinite(v) ? (v * 100).toFixed(1) + "%" : "n/a");
-    const num = (v) => (Number.isFinite(v) ? v.toFixed(3) : "n/a");
-    log(
-        id,
-        `training (${analysis.training.nPairs} pairs): ` +
-            `r2 whole ${num(analysis.training.r2.predictionWhole)}, ` +
-            `r2 fragment ${num(analysis.training.r2.predictionFragment)}, ` +
-            `sign accuracy ${pct(analysis.training.accuracy.whole)}`
-    );
-    log(
-        id,
-        `test (${analysis.test.nPairs} pairs): ` +
-            `r2 whole ${num(analysis.test.r2.predictionWhole)}, ` +
-            `r2 fragment ${num(analysis.test.r2.predictionFragment)}, ` +
-            `sign accuracy ${pct(analysis.test.accuracy.whole)}`
-    );
-
-    return {
-        taskType: ctx.taskType,
-        nMolecules: ctx.mols.length,
-        nPairs: analysis.rows.length,
-        nMixed: analysis.nMixed,
-        nUnresolved: unresolved,
-        available: true,
-        training: analysis.training,
-        test: analysis.test,
-        all: analysis.all,
-        // The per-pair deltas, for the scatter plots.
-        rows: analysis.rows,
-    };
 }
 
 // --------------------------------------------------------------- pipeline
@@ -737,72 +617,32 @@ async function runJob(id, payload) {
         featureInfo[name] = { width: block.width, failed: block.failed.length };
     }
 
-    // ---- stage 3: atom attributions (REAL — src/shared/attribution.js)
+    // ---- stage 3: atom attributions — deferred, on purpose
+    //
+    // This used to attribute every molecule here: 44s of a 68s run even spread
+    // across the pool, and almost all of it wasted, because a user looks at a
+    // page of 16 molecules and rarely at all 1109. Attribution is now driven
+    // from the main thread for the molecules actually being looked at
+    // (src/state/attributions.js), using the ATTRIBUTE request below.
     report(id, stages[2], 0.45);
     log(id, `Starting step: ${stages[2]}`);
-    let heatmaps;
-
+    const molecules = mols.map((m) => ({ id: m.id, smiles: m.smiles, atoms: m.atoms }));
     if (spec.skipAtomAttributions) {
         log(id, "Skipping Atom Attributions");
-        heatmaps = mols.map((m) => ({ id: m.id, smiles: m.smiles, attributions: new Array(m.atoms).fill(0) }));
     } else {
         const totalAtoms = mols.reduce((sum, m) => sum + m.atoms, 0);
-        log(id, `${mols.length} molecules, ${totalAtoms} heavy atoms`);
-        log(id, `up to ~${totalAtoms * 11} mutant predictions`);
-
-        const attrStart = Date.now();
-        const slim = mols.map((m) => ({ smiles: m.smiles, atoms: m.atoms }));
-        let attributions = null;
-
-        // Prefer the idle pool workers: this stage dominates the runtime and
-        // splits cleanly by molecule.
-        try {
-            const delegated = await delegate({
-                kind: "attribute",
-                model: WISP.trees.serializeModel(trained.model),
-                featureName: trained.best.feature,
-                molecules: slim,
-            });
-            if (delegated && delegated.attributions) {
-                attributions = delegated.attributions.map((row) => Float64Array.from(row));
-                log(id, `attributed across ${delegated.workers} worker(s)`);
-            }
-        } catch (err) {
-            log(id, `parallel attribution unavailable (${err.message}); running locally`, "out");
-        }
-
-        let predicted = 0;
-        if (!attributions) {
-            const predictSmiles = makeSmilesPredictor(trained, (n) => {
-                predicted += n;
-            });
-            attributions = WISP.attribution.attributeMolecules(slim, chem, predictSmiles, {
-                chunkSize: 128,
-                onProgress: (done, total) =>
-                    report(id, stages[2], 0.45 + 0.18 * (done / Math.max(1, total))),
-            });
-        }
-
-        const normalized = WISP.attribution.normalizeByGlobalStd(attributions);
         log(
             id,
-            `attributions in ${((Date.now() - attrStart) / 1000).toFixed(1)}s` +
-                (predicted ? ` (${predicted} predictions)` : "") +
-                `; normalised by sigma = ${normalized.std.toFixed(4)}`
+            `${mols.length} molecules, ${totalAtoms} heavy atoms — attributed on demand, ` +
+                `not up front`
         );
-
-        heatmaps = mols.map((m, i) => ({
-            id: m.id,
-            smiles: m.smiles,
-            attributions: Array.from(normalized.attributions[i]),
-        }));
     }
     log(id, ended(stages[2]));
 
     // ---- stage 4: heatmaps (rendered lazily on the main thread)
     report(id, stages[3], 0.65);
     log(id, `Starting step: ${stages[3]}`);
-    log(id, `${heatmaps.length} heatmap(s) will be rendered on demand`);
+    log(id, `${molecules.length} heatmap(s) will be drawn on demand`);
     log(id, ended(stages[3]));
 
     // ---- stage 5: MMPs (REAL — src/shared/mmpdb.js)
@@ -839,13 +679,16 @@ async function runJob(id, payload) {
         .filter((row) => Number.isFinite(row.targetDiff));
     log(id, ended(stages[4]));
 
-    // ---- stage 6: predict on MMPs and run the delta analytics (REAL)
+    // ---- stage 6: everything the delta analytics need except attributions
+    //
+    // The analysis itself is pure arithmetic over per-atom attributions, so it
+    // runs on the main thread once those exist. What has to happen here is the
+    // part that needs the model and the chemistry: the model's prediction for
+    // each member of a pair, and which atoms the two molecules differ in.
     report(id, stages[5], 0.92);
     log(id, `Starting step: ${stages[5]}`);
     const wispStart = Date.now();
 
-    // add_predictions: the model's own view of each member of a pair. These
-    // are dataset molecules, so one batched pass covers every pair.
     const pairIds = new Set();
     for (const p of pairs) {
         pairIds.add(p.id1);
@@ -854,33 +697,58 @@ async function runJob(id, payload) {
     const pairMols = mols.filter((m) => pairIds.has(m.id));
     const predictSmilesForPairs = makeSmilesPredictor(trained, () => {});
     const predictedBySmiles = predictSmilesForPairs(pairMols.map((m) => m.smiles));
-    const predictionById = new Map();
+    /** @type {Array<[string, number]>} */
+    const predictions = [];
     for (const m of pairMols) {
         const value = predictedBySmiles.get(m.smiles);
-        if (value !== undefined) predictionById.set(m.id, value);
+        if (value !== undefined) predictions.push([m.id, value]);
     }
-    log(id, `${predictionById.size} prediction(s) over ${pairs.length} pair(s)`);
 
-    const wispSummary = runAnalytics(id, {
-        pairs,
-        heatmaps,
-        mols,
-        trained,
-        targetById,
-        predictionById,
-        taskType,
-    });
+    // Which atoms differ between the two molecules of each pair: the constant
+    // SMILES matched back onto both sides, with whatever it does not cover
+    // being the variable part.
+    let unresolved = 0;
+    const resolvedPairs = [];
+    for (const pair of pairs) {
+        const idx = WISP.mmpdb.resolvePairIndices(pair.smiles1, pair.smiles2, pair.constant, chem);
+        if (!idx.first.matched || !idx.second.matched) {
+            unresolved++;
+            continue;
+        }
+        resolvedPairs.push({
+            id1: pair.id1,
+            id2: pair.id2,
+            smiles1: pair.smiles1,
+            smiles2: pair.smiles2,
+            transformation: pair.transformation,
+            variable1: idx.first.variable,
+            constant1: idx.first.constant,
+            variable2: idx.second.variable,
+            constant2: idx.second.constant,
+        });
+    }
+    if (unresolved) {
+        log(id, `${unresolved} pair(s) had no usable constant match and were left out`, "err");
+    }
+
+    const wispInputs = {
+        pairs: resolvedPairs,
+        predictions,
+        targets: Array.from(targetById.entries()),
+        testIds: trained.split.test.map((row) => mols[row].id),
+        nUnresolved: unresolved,
+    };
     log(
         id,
-        `delta analytics over ${wispSummary.nPairs} pair(s) ` +
-            `(${((Date.now() - wispStart) / 1000).toFixed(2)}s)`
+        `${predictions.length} prediction(s) and ${resolvedPairs.length} resolved pair(s) ` +
+            `ready for the delta analytics (${((Date.now() - wispStart) / 1000).toFixed(2)}s)`
     );
     log(id, ended(stages[5]));
 
     const featureImportance = computeImportance(id, featureBlocks, trained, taskType);
 
     report(id, "done", 1);
-    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s`);
+    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s (attributions and the delta analytics run on demand)`);
 
     return {
         taskType,
@@ -889,11 +757,17 @@ async function runJob(id, payload) {
         featureInfo,
         gridSearch,
         evaluation,
-        heatmaps,
+        // The molecules themselves; their attributions are computed on demand.
+        molecules,
+        attributionsDeferred: !spec.skipAtomAttributions,
+        // What the main thread needs to attribute a molecule without re-training.
+        attributionModel: spec.skipAtomAttributions
+            ? null
+            : { model: WISP.trees.serializeModel(trained.model), featureName: trained.best.feature },
         mmpOverview,
         mmpPairs: pairs,
         featureImportance,
-        wispSummary,
+        wispInputs,
     };
 }
 
@@ -901,22 +775,6 @@ async function runJob(id, payload) {
 
 self.onmessage = async (ev) => {
     const data = ev.data || {};
-
-    // A reply to something this worker delegated; not a request.
-    //
-    // The truthiness check matters: ordinary requests carry no `type`, so if
-    // WISP.DELEGATE_RESULT were ever undefined this guard would match every
-    // message and the worker would answer none of them. A stale cached copy of
-    // protocol.js did exactly that.
-    if (data.type && data.type === WISP.DELEGATE_RESULT) {
-        const pending = pendingDelegations.get(data.requestId);
-        if (pending) {
-            pendingDelegations.delete(data.requestId);
-            if (data.error) pending.reject(new Error(data.error));
-            else pending.resolve(data.payload);
-        }
-        return;
-    }
 
     const { id, kind, payload } = data;
     try {

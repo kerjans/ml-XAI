@@ -286,25 +286,133 @@ export function renderImportance(result) {
 /** The colour Python uses for the "Atom Attributions" method throughout. */
 const ATTR_COLOR = "#10384f";
 
+/**
+ * Ask before attributing hundreds of molecules.
+ *
+ * This analysis needs an attribution for every molecule in a matched pair —
+ * most of the dataset. That is the single most expensive thing the app does,
+ * so it happens when the user asks for it rather than on the way to the
+ * results, and what it will cost is stated before they commit.
+ *
+ * @param {HTMLElement} host
+ * @param {any} inputs result.wispInputs
+ */
+function offerAnalysis(host, inputs) {
+    const ids = new Set();
+    for (const pair of inputs.pairs) {
+        ids.add(pair.id1);
+        ids.add(pair.id2);
+    }
+    const needed = Array.from(ids);
+    const missing = needed.filter((id) => !wispService.peek(id)).length;
+
+    const intro = document.createElement("p");
+    intro.style.fontSize = "13px";
+    intro.style.maxWidth = "70ch";
+    intro.style.marginBottom = "12px";
+    intro.textContent =
+        `${inputs.pairs.length} matched pairs over ${needed.length} molecules. ` +
+        (missing
+            ? `${missing} of them still need attributing — the most expensive step in the app, ` +
+              `so it runs only when you ask.`
+            : "Every molecule it needs is already attributed, so this is instant.");
+    host.appendChild(intro);
+
+    const button = document.createElement("button");
+    button.className = "nav-button";
+    button.style.padding = "6px 14px";
+    button.textContent = missing ? "Run the Δ-attribution analysis" : "Show the analysis";
+    host.appendChild(button);
+
+    const status = document.createElement("p");
+    status.style.fontSize = "12px";
+    status.style.marginTop = "10px";
+    status.style.color = "#555";
+    host.appendChild(status);
+
+    button.addEventListener("click", async () => {
+        button.disabled = true;
+        status.textContent = "attributing…";
+        try {
+            const started = Date.now();
+            const values = await wispService.ensure(needed, (done, total) => {
+                status.textContent = total ? `attributing ${done}/${total}…` : "attributing…";
+            });
+            status.textContent = "running the analysis…";
+
+            const WISP = /** @type {any} */ (globalThis).WISP;
+            const analysis = WISP.wisp.analyse(inputs.pairs, {
+                attributions: values,
+                predictions: new Map(inputs.predictions),
+                targets: new Map(inputs.targets),
+                testIds: new Set(inputs.testIds),
+            });
+
+            wispSummary = {
+                taskType: wispResult.taskType,
+                nMolecules: wispResult.nMolecules,
+                nPairs: analysis.rows.length,
+                nMixed: analysis.nMixed,
+                nUnresolved: inputs.nUnresolved,
+                elapsedMs: Date.now() - started,
+                training: analysis.training,
+                test: analysis.test,
+                all: analysis.all,
+                rows: analysis.rows,
+            };
+            renderWisp(wispResult);
+        } catch (err) {
+            button.disabled = false;
+            status.textContent = "failed: " + (err && err.message ? err.message : err);
+        }
+    });
+}
+
 /** @param {number} v */
 const fmt = (v) => (Number.isFinite(v) ? v.toFixed(2) : "n/a");
 /** @param {number} v */
 const pct = (v) => (Number.isFinite(v) ? (v * 100).toFixed(1) + "%" : "n/a");
 
-/** @param {any} result */
-export function renderWisp(result) {
+/** @type {any} */
+let wispService = null;
+/** @type {any} */
+let wispResult = null;
+/** Cached per job, so switching tabs does not recompute. */
+let wispSummary = null;
+
+/**
+ * @param {any} result
+ * @param {any} [attributionService]
+ */
+export function renderWisp(result, attributionService) {
+    if (result !== wispResult) {
+        wispResult = result;
+        wispSummary = null;
+    }
+    if (attributionService !== undefined) wispService = attributionService;
+
     const host = panel("panel-wisp");
     title(host, "WISP — can the model's explanations be trusted?");
 
-    const s = result.wispSummary;
-    if (!s) {
-        host.appendChild(document.createTextNode("No WISP summary."));
+    const inputs = result.wispInputs;
+    if (!inputs || !inputs.pairs || !inputs.pairs.length) {
+        host.appendChild(noteBanner("No matched molecular pairs were found in this dataset."));
         return;
     }
-    if (!s.available) {
-        host.appendChild(noteBanner("No Δ-attribution analysis: " + s.reason + "."));
+    if (!wispService || !wispService.available) {
+        host.appendChild(
+            noteBanner(
+                "Atom attributions were skipped for this job, so there is nothing to compare."
+            )
+        );
         return;
     }
+
+    if (!wispSummary) {
+        offerAnalysis(host, inputs);
+        return;
+    }
+    const s = wispSummary;
 
     const intro = document.createElement("p");
     intro.style.fontSize = "13px";

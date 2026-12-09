@@ -7,6 +7,7 @@
 
 import { loadRDKit } from "./chem/rdkit.js";
 import { WorkerPool } from "./workers/pool.js";
+import { AttributionService } from "./state/attributions.js";
 import * as db from "./state/db.js";
 import * as jobsStore from "./state/jobs.js";
 import { initShell, onTabShown, showTab, el, placeholder } from "./ui/shell.js";
@@ -21,6 +22,8 @@ const WORKER_URL = new URL("./workers/compute.worker.js", import.meta.url);
 
 /** @type {WorkerPool} */
 let pool;
+/** @type {AttributionService} */
+let attributions;
 
 /** @type {string | null} */
 let selectedJobId = null;
@@ -30,6 +33,7 @@ async function main() {
     const status = el("engine-status");
 
     pool = new WorkerPool(WORKER_URL, 4);
+    attributions = new AttributionService({ pool });
 
     // The main thread needs RDKit only for depiction; the workers each load
     // their own instance for the heavy work.
@@ -50,7 +54,6 @@ async function main() {
         console.warn("RDKit failed to load on the main thread; depiction will be unavailable.", rdkitResult.reason);
     }
 
-    pool.onDelegate(handleDelegate);
     initUpload({ pool, onReady: refreshSubmitState });
     const refresh = initJobListWiring();
     el("submit-button").addEventListener("click", () => submit(refresh));
@@ -63,50 +66,6 @@ async function main() {
     await refresh();
     resetPanels();
     renderDataset();
-}
-
-/**
- * Run work a job worker asked to spread over the rest of the pool.
- *
- * The job itself occupies one worker from start to finish, so the others sit
- * idle while the longest stage — atom attribution, around 80% of a run — grinds
- * through one molecule at a time. This hands those molecules to the free
- * workers and stitches the results back together in order.
- *
- * Returning null means "no help available", and the asking worker falls back to
- * doing it itself.
- *
- * @param {any} payload
- */
-async function handleDelegate(payload) {
-    if (!payload || payload.kind !== "attribute") return null;
-
-    const molecules = payload.molecules || [];
-    // One worker is busy running the job that asked.
-    const helpers = Math.min(pool.free, pool.size - 1);
-    if (helpers < 1 || molecules.length < 2) return null;
-
-    const WISP = /** @type {any} */ (globalThis).WISP;
-    const sliceSize = Math.ceil(molecules.length / helpers);
-    const slices = [];
-    for (let start = 0; start < molecules.length; start += sliceSize) {
-        slices.push(molecules.slice(start, start + sliceSize));
-    }
-
-    const results = await Promise.all(
-        slices.map((slice) =>
-            pool.run(WISP.REQ.ATTRIBUTE, {
-                model: payload.model,
-                featureName: payload.featureName,
-                molecules: slice,
-            })
-        )
-    );
-
-    /** @type {number[][]} */
-    const attributions = [];
-    for (const part of results) attributions.push(...part);
-    return { attributions, workers: slices.length };
 }
 
 function initJobListWiring() {
@@ -181,12 +140,16 @@ async function selectJob(jobId) {
         return;
     }
 
+    // Attributions are computed on demand, so the service is pointed at the
+    // job and the panels pull from it as the user opens them.
+    await attributions.load(jobId, result, artifacts.attributions);
+
     renderModels(result);
     renderEvaluation(result);
     renderImportance(result);
-    renderWisp(result);
+    renderWisp(result, attributions);
     renderMMPOverview(result.mmpOverview || []);
-    setHeatmapData(result);
+    setHeatmapData(result, attributions);
 
     // Only render the gallery if its tab is already open; otherwise the tab
     // hook will do it on first view.
@@ -201,13 +164,16 @@ function resetPanels(message) {
         placeholder(id, text);
     }
     renderMMPOverview([]);
-    setHeatmapData(null);
+    setHeatmapData(null, null);
 }
 
 /** Exposed for debugging in the console. */
 /** @type {any} */ (globalThis).wispDebug = {
     get pool() {
         return pool;
+    },
+    get attributions() {
+        return attributions;
     },
     get selectedJobId() {
         return selectedJobId;

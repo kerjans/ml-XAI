@@ -112,6 +112,34 @@ Every stage of the pipeline now computes a real result:
 Nothing is mocked any more. The banner machinery that marked fabricated
 output has been removed along with the last of it.
 
+### Attributions are computed while you look, not up front
+
+Attributing one molecule means mutating every atom through the organic element
+set and asking the model what changes — about eleven predictions per heavy
+atom. Doing that for a whole dataset took 44 of a 68-second run, and nearly all
+of it was wasted: the gallery shows sixteen molecules at a time and nobody
+pages through seventy screens.
+
+So `src/state/attributions.js` computes them on demand. A job finishes in
+**24 s**; the gallery attributes the page it is about to draw (**0.48 s** cold,
+**0.10 s** once cached); the Δ-analytics panel attributes the molecules in
+matched pairs only when you click the button, and says first how many that is.
+Everything computed is cached in IndexedDB, so a molecule is attributed once
+per job and reopening the job costs nothing.
+
+The catch, stated plainly: σ (the pooled standard deviation every attribution
+is divided by) and vmax (the colour scale) are properties of the *whole*
+dataset. Computing them lazily is impossible, and recomputing them as molecules
+arrive would make tiles you already looked at change colour. Both are therefore
+estimated once from a calibration sample of every k-th molecule — 4.2 s — and
+then held fixed. Measured against the old whole-dataset pass, **σ is 0.6459
+from 139 molecules against 0.6426 from all 1109**: 0.5% apart.
+
+That 0.5% is the only numerical difference, and it reaches exactly one reported
+number. Every r² is a squared correlation and every sign accuracy is a
+threshold at zero, so both are scale-invariant and unchanged; the constant-term
+σ moves from 6.28 to 6.25.
+
 ## Tests
 
 There is no test runner, because there is no Node. The tests are classic
@@ -220,6 +248,7 @@ src/
   shared/attribution.js mutation-based atom attributions
   shared/wisp.js        the delta-attribution analytics
   chem/rdkit.js         RDKit loader + depiction helper (main thread)
+  state/attributions.js on-demand attributions + the calibrated colour scale
   state/db.js           IndexedDB wrapper, replaces the per-job working_dir
   state/jobs.js         job model
   workers/pool.js       worker pool, main-thread side
