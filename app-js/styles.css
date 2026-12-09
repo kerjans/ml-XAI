@@ -634,12 +634,87 @@ ul.gallery > li .mol-id {
     min-height: 1.2em;
 }
 
-/* Renderer picker in the gallery control bar. */
-.renderer-picker {
-    font-size: 12px;
-    padding: 2px 6px;
+/* Rendering options, behind a gear in the gallery control bar. */
+.gear-wrap { position: relative; display: inline-flex; }
+
+.gear-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 24px;
+    padding: 0;
     border: 1px solid #c3cedd;
     border-radius: 3px;
     background: #fff;
-    color: #22364d;
+    color: #3d5a80;
+    cursor: pointer;
 }
+
+.gear-button:hover { background: #eef3fa; color: #1b3557; }
+
+.gear-menu {
+    position: absolute;
+    top: 28px;
+    left: 0;
+    z-index: 40;
+    width: 270px;
+    padding: 10px 12px;
+    background: #fff;
+    border: 1px solid #c3cedd;
+    border-radius: 5px;
+    box-shadow: 0 6px 18px rgba(16, 36, 63, .18);
+    text-align: left;
+}
+
+.gear-heading {
+    margin: 0 0 8px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: #6b7c91;
+}
+
+.gear-option {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 6px 4px;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+.gear-option:hover { background: #f2f6fc; }
+.gear-option input { margin-top: 2px; flex: none; }
+.gear-hint { color: #6b7c91; }
+
+/* Shared hover card (see src/ui/hovercard.js). */
+#tooltip .hc-title {
+    margin: 0 0 4px;
+    font-weight: 700;
+    font-size: 12px;
+}
+
+#tooltip .hc-doc {
+    margin: 0 0 6px;
+    max-width: 34ch;
+    font-size: 12px;
+    line-height: 1.4;
+    color: #3d4b5c;
+}
+
+#tooltip .hc-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    font-size: 12px;
+    padding: 1px 0;
+}
+
+#tooltip .hc-row span { color: #6b7c91; }
+#tooltip .hc-mol,
+#tooltip .hc-pair { display: flex; align-items: center; margin-top: 4px; }
+#tooltip .hc-mol svg,
+#tooltip .hc-pair svg { width: 140px; height: 140px; }

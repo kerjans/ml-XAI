@@ -48,18 +48,23 @@ let renderToken = 0;
  * a continuous field and draws filled contour bands, which is RDKit's
  * similarity-map idea and reads better as "this region matters".
  */
-const RENDERERS = ["ball-render", "contour-map-render"];
+const RENDERERS = [
+    { id: "contour-map-render", label: "Contour map",
+      hint: "Attributions as a smoothed field, RDKit's similarity-map style" },
+    { id: "ball-render", label: "Balls",
+      hint: "A coloured disc per atom — closer to where the numbers actually live" },
+];
 const RENDERER_KEY = "wisp.heatmapRenderer";
 let renderer = readRenderer();
 
 function readRenderer() {
     try {
         const stored = localStorage.getItem(RENDERER_KEY);
-        if (stored && RENDERERS.indexOf(stored) >= 0) return stored;
+        if (stored && RENDERERS.some((r) => r.id === stored)) return stored;
     } catch (err) {
         // Private browsing; the default is fine.
     }
-    return "ball-render";
+    return "contour-map-render";
 }
 
 function writeRenderer(value) {
@@ -149,22 +154,7 @@ export function renderHeatmaps() {
     const hi = document.createElement("span");
     legend.append(lo, swatch, hi);
 
-    const picker = document.createElement("select");
-    picker.className = "renderer-picker";
-    picker.title = "How attributions are drawn";
-    for (const name of RENDERERS) {
-        const option = document.createElement("option");
-        option.value = name;
-        option.textContent = name;
-        if (name === renderer) option.selected = true;
-        picker.appendChild(option);
-    }
-    picker.addEventListener("change", () => {
-        writeRenderer(picker.value);
-        renderHeatmaps();
-    });
-
-    bar.append(prev, label, next, picker, legend);
+    bar.append(prev, label, next, rendererMenu(), legend);
     host.appendChild(bar);
 
     const status = document.createElement("p");
@@ -184,6 +174,95 @@ export function renderHeatmaps() {
     host.appendChild(list);
 
     void fillPage(token, page, slots, { status, lo, hi });
+}
+
+/**
+ * The renderer choice, behind a gear.
+ *
+ * It is a small, rarely-changed decision, so it does not earn a control that
+ * sits on screen permanently; a popover keeps the bar to what the user
+ * actually operates — the pagination and the colour scale.
+ */
+function rendererMenu() {
+    const wrap = document.createElement("div");
+    wrap.className = "gear-wrap";
+
+    const button = document.createElement("button");
+    button.className = "gear-button";
+    button.type = "button";
+    button.title = "Rendering options";
+    button.setAttribute("aria-label", "Rendering options");
+    button.setAttribute("aria-haspopup", "true");
+    button.setAttribute("aria-expanded", "false");
+    button.innerHTML =
+        '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">' +
+        '<path fill="currentColor" d="M8 10.2a2.2 2.2 0 1 1 0-4.4 2.2 2.2 0 0 1 0 4.4zm5.6-1.4' +
+        ' .0-1.6 1.3-1a.4.4 0 0 0 .1-.5l-1.2-2.1a.4.4 0 0 0-.5-.2l-1.5.6a5.6 5.6 0 0 0-1.4-.8' +
+        'l-.2-1.6a.4.4 0 0 0-.4-.3H7.2a.4.4 0 0 0-.4.3l-.2 1.6c-.5.2-1 .5-1.4.8l-1.5-.6a.4.4 0' +
+        ' 0 0-.5.2L2 5.7a.4.4 0 0 0 .1.5l1.3 1a6.3 6.3 0 0 0 0 1.6l-1.3 1a.4.4 0 0 0-.1.5l1.2 ' +
+        '2.1c.1.2.3.3.5.2l1.5-.6c.4.3.9.6 1.4.8l.2 1.6c0 .2.2.3.4.3h2.4c.2 0 .4-.1.4-.3l.2-1.6' +
+        'c.5-.2 1-.5 1.4-.8l1.5.6c.2.1.4 0 .5-.2l1.2-2.1a.4.4 0 0 0-.1-.5l-1.3-1z"/></svg>';
+    wrap.appendChild(button);
+
+    const menu = document.createElement("div");
+    menu.className = "gear-menu";
+    menu.hidden = true;
+
+    const heading = document.createElement("p");
+    heading.className = "gear-heading";
+    heading.textContent = "Render attributions as";
+    menu.appendChild(heading);
+
+    for (const option of RENDERERS) {
+        const row = document.createElement("label");
+        row.className = "gear-option";
+
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "wisp-renderer";
+        radio.value = option.id;
+        radio.checked = option.id === renderer;
+        radio.addEventListener("change", () => {
+            if (!radio.checked) return;
+            writeRenderer(option.id);
+            renderHeatmaps();
+        });
+
+        const text = document.createElement("span");
+        text.innerHTML =
+            `<strong>${option.label}</strong><br><span class="gear-hint">${option.hint}</span>`;
+
+        row.append(radio, text);
+        menu.appendChild(row);
+    }
+    wrap.appendChild(menu);
+
+    const close = () => {
+        menu.hidden = true;
+        button.setAttribute("aria-expanded", "false");
+        document.removeEventListener("click", onDocument, true);
+        document.removeEventListener("keydown", onKey, true);
+    };
+    const onDocument = (ev) => {
+        if (!wrap.contains(ev.target)) close();
+    };
+    const onKey = (ev) => {
+        if (ev.key === "Escape") close();
+    };
+
+    button.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (menu.hidden) {
+            menu.hidden = false;
+            button.setAttribute("aria-expanded", "true");
+            document.addEventListener("click", onDocument, true);
+            document.addEventListener("keydown", onKey, true);
+        } else {
+            close();
+        }
+    });
+
+    return wrap;
 }
 
 /**

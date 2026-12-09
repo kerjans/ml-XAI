@@ -7,6 +7,7 @@
  */
 
 import { noteBanner } from "./shell.js";
+import * as hover from "./hovercard.js";
 
 /* global d3 */
 
@@ -84,12 +85,21 @@ export function renderEvaluation(result) {
     wrap.style.display = "inline-block";
     host.appendChild(wrap);
 
-    scatter(wrap, ev.points.map((p) => [p.predicted, p.experimental]), {
+    scatter(wrap, ev.points.map((p) => [p.predicted, p.experimental, p]), {
         xLabel: "predicted",
         yLabel: "experimental",
         legend: `r² = ${ev.metrics.r2.toFixed(2)}`,
         color: "#A43341",
         unityLine: true,
+        hover: (d) => {
+            const point = d[2] || {};
+            if (!point.smiles) return null;
+            return hover.moleculeCard(point, [
+                ["predicted", d[0].toFixed(3)],
+                ["experimental", d[1].toFixed(3)],
+                ["error", (d[0] - d[1]).toFixed(3)],
+            ]);
+        },
     });
 
     const metrics = document.createElement("p");
@@ -182,14 +192,23 @@ export function scatter(host, points, opts) {
             .attr("stroke", "#999").attr("stroke-dasharray", "4 3");
     }
 
-    g.selectAll("circle")
+    const dots = g
+        .selectAll("circle")
         .data(points)
         .join("circle")
         .attr("cx", (d) => x(d[0]))
         .attr("cy", (d) => y(d[1]))
         .attr("r", 3.5)
         .attr("fill", opts.color || "#2c63e7")
-        .attr("opacity", 0.55);
+        .attr("fill-opacity", 0.55);
+
+    if (opts.hover) {
+        hover.attach(
+            dots.filter((d) => opts.hover(d) !== null),
+            opts.hover,
+            { radius: 3.5, hoverRadius: 7 }
+        );
+    }
 
     svg.append("text")
         .attr("x", margin.left + w / 2).attr("y", size - 10)
@@ -251,15 +270,47 @@ export function renderImportance(result) {
     g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(5));
     g.append("g").call(d3.axisLeft(y));
 
-    g.selectAll("rect")
+    const docs = (/** @type {any} */ (globalThis).WISP || {}).DESCRIPTOR_DOCS || {};
+    /** A descriptor name says nothing on its own; the card says what it measures. */
+    const describe = (d) => {
+        const text = docs[d.name];
+        return (
+            `<p class="hc-title">${d.name}</p>` +
+            `<p class="hc-doc">${
+                text || "No description available for this descriptor."
+            }</p>` +
+            `<div class="hc-row"><span>permutation importance</span>` +
+            `<b>${d.mean.toFixed(4)} ± ${d.std.toFixed(4)}</b></div>`
+        );
+    };
+
+    // The whole row reacts, not just the bar: a short bar is a small target,
+    // and the label is where the eye goes anyway.
+    g.selectAll("rect.hit")
         .data(data)
         .join("rect")
+        .attr("class", "hit")
+        .attr("x", -margin.left)
+        .attr("y", (d) => y(d.name))
+        .attr("width", w + margin.left)
+        .attr("height", y.bandwidth())
+        .attr("fill", "transparent")
+        .style("cursor", "help")
+        .on("mouseover", (event, d) => hover.show(event, describe(d)))
+        .on("mousemove", (event) => hover.place(event))
+        .on("mouseout", () => hover.hide());
+
+    g.selectAll("rect.bar")
+        .data(data)
+        .join("rect")
+        .attr("class", "bar")
         .attr("x", 0)
         .attr("y", (d) => y(d.name))
         .attr("height", y.bandwidth())
         .attr("width", (d) => x(d.mean))
         .attr("fill", "#2452ba")
-        .attr("opacity", 0.75);
+        .attr("opacity", 0.75)
+        .style("pointer-events", "none");
 
     // Whiskers stand in for the seaborn violin of the Python version.
     g.selectAll("line.err")
@@ -522,6 +573,8 @@ export function renderWisp(result, attributionService) {
                 y: q.y,
                 xLabel: q.xLabel,
                 yLabel: `${split.label} — ${group.length} pairs`,
+                // The card names the quantity; the heading names the split.
+                valueLabel: q.yLabel,
                 color: split.color,
                 caption: metrics
                     ? `r² = ${fmt(q.r2(metrics))} · ${split.hint}`
@@ -547,7 +600,7 @@ export function renderWisp(result, attributionService) {
  */
 function deltaScatter(host, opts) {
     const points = opts.rows
-        .map((r) => ({ x: opts.x(r), y: opts.y(r) }))
+        .map((r) => ({ x: opts.x(r), y: opts.y(r), row: r }))
         .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
 
     const box = chartBox(host, opts.yLabel, opts.caption);
@@ -591,7 +644,8 @@ function deltaScatter(host, opts) {
     g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(5));
     g.append("g").call(d3.axisLeft(y).ticks(5));
 
-    g.selectAll("circle")
+    const dots = g
+        .selectAll("circle")
         .data(points)
         .join("circle")
         .attr("cx", (p) => x(p.x))
@@ -599,6 +653,17 @@ function deltaScatter(host, opts) {
         .attr("r", 2.5)
         .attr("fill", opts.color || ATTR_COLOR)
         .attr("fill-opacity", 0.45);
+
+    hover.attach(
+        dots,
+        (p) =>
+            hover.pairCard(p.row, [
+                ["transformation", p.row.transformation || "—"],
+                [opts.xLabel, p.x.toFixed(3)],
+                [opts.valueLabel || opts.yLabel, p.y.toFixed(3)],
+            ]),
+        { radius: 2.5, hoverRadius: 6 }
+    );
 
     svg.append("text")
         .attr("x", margin.left + w / 2)

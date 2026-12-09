@@ -58,5 +58,10 @@ fixture_wisp:
 descriptor_data:
 	$(FIXTURE_ENV) python $(FIXTURES)/make_descriptor_data.py
 
-.PHONY: serve serve_repo check_vendor fixtures descriptor_data \
+# Descriptor descriptions for the Feature Importance tooltips, read out of the
+# installed RDKit. Also generated; see src/shared/descriptor_docs.js.
+descriptor_docs:
+	$(FIXTURE_ENV) python $(FIXTURES)/make_descriptor_docs.py
+
+.PHONY: serve serve_repo check_vendor fixtures descriptor_data descriptor_docs \
 	fixture_standardize fixture_descriptors fixture_mmp fixture_wisp

@@ -410,6 +410,9 @@ function trainModel(id, mols, featureBlocks, taskType) {
     const Xtest = ml.selectRows(block.matrix, split.test);
     const yTest = ml.selectValues(y, split.test);
     const predicted = model.predict(Xtest);
+    // Carry the molecule along with each point so the evaluation plot can show
+    // which one a dot is, the way the MMP chart does.
+    const testMols = split.test.map((row) => mols[row]);
 
     let evaluation;
     if (taskType === "classification") {
@@ -417,7 +420,12 @@ function trainModel(id, mols, featureBlocks, taskType) {
         const m = ml.classificationMetrics(yTest, labels);
         evaluation = {
             taskType,
-            points: Array.from(predicted, (p, i) => ({ experimental: yTest[i], predicted: p })),
+            points: Array.from(predicted, (p, i) => ({
+                experimental: yTest[i],
+                predicted: p,
+                id: testMols[i] && testMols[i].id,
+                smiles: testMols[i] && testMols[i].smiles,
+            })),
             metrics: { r2: NaN, R2: NaN, mae: NaN, rmse: NaN },
             classification: m,
         };
@@ -426,7 +434,12 @@ function trainModel(id, mols, featureBlocks, taskType) {
         const m = ml.regressionMetrics(yTest, predicted);
         evaluation = {
             taskType,
-            points: Array.from(predicted, (p, i) => ({ experimental: yTest[i], predicted: p })),
+            points: Array.from(predicted, (p, i) => ({
+                experimental: yTest[i],
+                predicted: p,
+                id: testMols[i] && testMols[i].id,
+                smiles: testMols[i] && testMols[i].smiles,
+            })),
             metrics: m,
         };
         log(
