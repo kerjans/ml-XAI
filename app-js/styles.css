@@ -633,3 +633,13 @@ ul.gallery > li .mol-id {
     margin: 6px 0 10px;
     min-height: 1.2em;
 }
+
+/* Renderer picker in the gallery control bar. */
+.renderer-picker {
+    font-size: 12px;
+    padding: 2px 6px;
+    border: 1px solid #c3cedd;
+    border-radius: 3px;
+    background: #fff;
+    color: #22364d;
+}

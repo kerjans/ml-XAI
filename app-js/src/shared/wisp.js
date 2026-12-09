@@ -306,9 +306,10 @@
      * Full analysis: per-pair rows plus metrics for the training pairs, the
      * test pairs, and everything together.
      *
-     * Python only ever reports the two sets separately; `all` is here because
-     * the panel shows a headline figure and a dataset too small to split would
-     * otherwise show nothing at all.
+     * Python only ever reports the two sets separately; `all` and `mixed` are
+     * here because the panel shows a headline figure, a dataset too small to
+     * split would otherwise show nothing at all, and the pairs that straddle
+     * the split are too numerous to leave unaccounted for.
      *
      * @param {Array<any>} pairs
      * @param {any} ctx see pairRows
@@ -317,12 +318,17 @@
         const rows = pairRows(pairs, ctx);
         const training = rows.filter((r) => r.set === "training");
         const test = rows.filter((r) => r.set === "test");
+        const mixed = rows.filter((r) => r.set === "mixed");
 
         return {
             rows,
-            nMixed: rows.filter((r) => r.set === "mixed").length,
+            nMixed: mixed.length,
             training: metricsFor(training),
             test: metricsFor(test),
+            // Pairs with one molecule either side of the split. Python drops
+            // these; they are reported here because on delaney they are 282 of
+            // 944 pairs, and a number that large should not vanish silently.
+            mixed: metricsFor(mixed),
             all: metricsFor(rows),
         };
     }

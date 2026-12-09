@@ -617,6 +617,50 @@ from the main thread there is no one to borrow from, and it can use all four wor
 three. And the batch size is 4 rather than 24, because the latency that matters is one gallery
 page: at 24 a page was a single batch on a single worker while the other three idled.
 
+### Presentation: rules as molecules, split scatters, contour maps ✅ done
+
+Three changes to how results are shown, none of them to what is computed.
+
+**MMP rules are drawn, not spelled.** The ridgeline's y axis listed transformations as SMARTS
+(`[*:1]C>>[*:1]O`). Each half is now depicted as a small molecule with an arrow between, at
+78x26 so a hundred rules still fit down the left margin. The mapped wildcard `[*:1]` is reduced
+to a bare `*`: the map number is the same on both halves once the rule is split, so it is pure
+clutter. Fragments are cached by SMILES, because a dataset's rules reuse the same handful over
+and over. The SMARTS survives as a tooltip, and as the fallback when a half will not parse.
+
+**The train/test scatters are separated rather than colour-coded.** One plot per quantity with
+test pairs in red was a poor way to show it: 38 red points were lost among 906, and the 282
+pairs that straddle the split were drawn in the training colour while being excluded from every
+statistic the panel reported. Now there are nine plots — three quantities by three populations
+(both molecules in training, both held out, one either side) — each with its own r² and count.
+`analyse()` gained a `mixed` group to make that possible; it was previously only counted.
+
+The straddling pairs turn out to be worth looking at: r² 0.74 / 0.86 / 0.59, between the
+training and test figures, which is roughly what one would hope for from pairs that are half
+memorised and half not.
+
+**A second way to draw attributions: `contour-map-render`.** The existing renderer, now called
+`ball-render`, colours a disc on each atom — honest about where the numbers live, one per atom,
+but it reads as isolated dots. The new one treats them as samples of a continuous field: a
+Gaussian on each atom scaled by its value, summed on a grid, drawn as nested contour bands with
+d3's marching squares. This is RDKit's similarity-map idea, done in the browser. The choice is a
+dropdown in the gallery and is remembered.
+
+Two things had to be got right:
+
+- **Aligning the field with the drawing.** RDKit.js will not say where it put each atom, and the
+  molblock is in molecule units. The drawing gives it away: every bond is emitted as
+  `<path class='bond-3 atom-5 atom-6' d='M x,y L x,y'>`, and between two unlabelled atoms those
+  endpoints *are* the atom centres in pixels. Least squares over those correspondences recovers
+  the affine transform to **within 0.05 px**, once the second line of a double bond and any bond
+  touching a labelled atom are excluded — the first by taking one path per bond id and rejecting
+  outliers, the second by using only carbon-carbon bonds.
+- **The sign of a contour.** d3's marching squares returns the region where the field is *at or
+  above* a threshold. For the negative side that is the complement of the blob, so asking for
+  -0.4 paints almost the whole canvas. The negative bands are generated from the negated field
+  with positive thresholds instead. The first attempt did not do this and rendered every
+  molecule on a solid dark background.
+
 ### Phase 7 — Parity harness ✅ done
 
 The fidelity claims above were each checkable before this, but only one page at a time, in five

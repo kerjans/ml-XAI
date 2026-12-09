@@ -267,10 +267,33 @@
         eq(out.test.nPairs, 0);
     });
 
+    test("the mixed group is scored, not only counted", () => {
+        // 4 pairs; a0/b0 straddle the split, the rest are training.
+        const f = perfectPairs(4);
+        f.ctx.testIds = new Set(["a0"]);
+        const out = wisp.analyse(f.pairs, f.ctx);
+        eq(out.mixed.nPairs, 1, "the straddling pair lands in its own group");
+        eq(out.training.nPairs, 3);
+        eq(out.nMixed, out.mixed.nPairs, "the count and the group agree");
+    });
+
+    test("the three groups partition every row", () => {
+        const f = perfectPairs(12, 8);
+        f.ctx.testIds.add("a0"); // make one training pair straddle instead
+        const out = wisp.analyse(f.pairs, f.ctx);
+        eq(
+            out.training.nPairs + out.test.nPairs + out.mixed.nPairs,
+            out.all.nPairs,
+            "no row belongs to two groups or to none"
+        );
+    });
+
     test("an empty group gives NaN metrics rather than throwing", () => {
         const out = wisp.analyse([], { attributions: new Map(), predictions: new Map() });
         eq(out.all.nPairs, 0);
+        eq(out.mixed.nPairs, 0);
         ok(Number.isNaN(out.all.r2.predictionWhole));
         ok(Number.isNaN(out.all.accuracy.whole));
+        ok(Number.isNaN(out.mixed.r2.predictionWhole), "an empty mixed group too");
     });
 })();

@@ -285,6 +285,10 @@ export function renderImportance(result) {
 
 /** The colour Python uses for the "Atom Attributions" method throughout. */
 const ATTR_COLOR = "#10384f";
+/** WISP's positive-attribution red, reused for the held-out pairs. */
+const TEST_COLOR = "#9C0D38";
+/** Pairs that straddle the split: present, but not one of the two populations. */
+const MIXED_COLOR = "#7a8899";
 
 /**
  * Ask before attributing hundreds of molecules.
@@ -357,6 +361,7 @@ function offerAnalysis(host, inputs) {
                 elapsedMs: Date.now() - started,
                 training: analysis.training,
                 test: analysis.test,
+                mixed: analysis.mixed,
                 all: analysis.all,
                 rows: analysis.rows,
             };
@@ -459,38 +464,80 @@ export function renderWisp(result, attributionService) {
         ])
     );
 
+    // --- scatter grid: one row per quantity, one column per split.
+    //
+    // These were a single plot per quantity with test pairs coloured red,
+    // which was a poor way to show it: the test points were 38 of 944 and lost
+    // in the cloud, and the 282 pairs that straddle the split were silently
+    // drawn in the training colour while being excluded from every statistic.
+    // Splitting them apart means each plot shows one population and its own r2.
     const rows = s.rows || [];
-    const charts = document.createElement("div");
-    charts.style.display = "flex";
-    charts.style.flexWrap = "wrap";
-    charts.style.gap = "20px";
-    host.appendChild(charts);
+    const bySet = {
+        training: rows.filter((r) => r.set === "training"),
+        test: rows.filter((r) => r.set === "test"),
+        mixed: rows.filter((r) => r.set === "mixed"),
+    };
 
-    deltaScatter(charts, {
-        rows,
-        x: (r) => r.deltaPrediction,
-        y: (r) => r.deltaWhole,
-        xLabel: "ΔPredictions MMP",
-        yLabel: "ΔAttributions MMP (whole Mol)",
-        caption: `r² = ${fmt(s.all.r2.predictionWhole)} over all pairs`,
-    });
-    deltaScatter(charts, {
-        rows,
-        x: (r) => r.deltaPrediction,
-        y: (r) => r.deltaFragment,
-        xLabel: "ΔPredictions MMP",
-        yLabel: "ΔAttributions MMP (Variable)",
-        caption: `r² = ${fmt(s.all.r2.predictionFragment)} over all pairs`,
-    });
-    deltaScatter(charts, {
-        rows,
-        x: (r) => r.deltaTarget,
-        y: (r) => r.deltaWhole,
-        xLabel: "ΔReference MMP",
-        yLabel: "ΔAttributions MMP (whole Mol)",
-        caption: `r² = ${fmt(s.all.r2.targetWhole)} over all pairs`,
-    });
-    constantHistogram(charts, s.all.constant);
+    const SPLITS = [
+        { key: "training", label: "Training", color: ATTR_COLOR,
+          hint: "both molecules used in training" },
+        { key: "test", label: "Test", color: TEST_COLOR,
+          hint: "both molecules held out" },
+        { key: "mixed", label: "Train/test mixed", color: MIXED_COLOR,
+          hint: "one molecule either side of the split" },
+    ];
+
+    const QUANTITIES = [
+        { y: (r) => r.deltaWhole, x: (r) => r.deltaPrediction,
+          xLabel: "ΔPredictions MMP", yLabel: "ΔAttributions (whole Mol)",
+          r2: (m) => m.r2.predictionWhole },
+        { y: (r) => r.deltaFragment, x: (r) => r.deltaPrediction,
+          xLabel: "ΔPredictions MMP", yLabel: "ΔAttributions (Variable)",
+          r2: (m) => m.r2.predictionFragment },
+        { y: (r) => r.deltaWhole, x: (r) => r.deltaTarget,
+          xLabel: "ΔReference MMP", yLabel: "ΔAttributions (whole Mol)",
+          r2: (m) => m.r2.targetWhole },
+    ];
+
+    for (const q of QUANTITIES) {
+        const heading = document.createElement("p");
+        heading.style.fontWeight = "700";
+        heading.style.fontSize = "13px";
+        heading.style.margin = "18px 0 2px";
+        heading.textContent = `${q.yLabel} vs ${q.xLabel}`;
+        host.appendChild(heading);
+
+        const row = document.createElement("div");
+        row.style.display = "flex";
+        row.style.flexWrap = "wrap";
+        row.style.gap = "14px";
+        host.appendChild(row);
+
+        for (const split of SPLITS) {
+            const group = bySet[split.key];
+            const metrics = s[split.key];
+            deltaScatter(row, {
+                rows: group,
+                x: q.x,
+                y: q.y,
+                xLabel: q.xLabel,
+                yLabel: `${split.label} — ${group.length} pairs`,
+                color: split.color,
+                caption: metrics
+                    ? `r² = ${fmt(q.r2(metrics))} · ${split.hint}`
+                    : split.hint,
+            });
+        }
+    }
+
+    // constantHistogram titles its own card, so no section heading here.
+    const histRow = document.createElement("div");
+    histRow.style.display = "flex";
+    histRow.style.flexWrap = "wrap";
+    histRow.style.gap = "14px";
+    histRow.style.marginTop = "18px";
+    host.appendChild(histRow);
+    constantHistogram(histRow, s.all.constant);
 }
 
 /**
@@ -500,7 +547,7 @@ export function renderWisp(result, attributionService) {
  */
 function deltaScatter(host, opts) {
     const points = opts.rows
-        .map((r) => ({ x: opts.x(r), y: opts.y(r), set: r.set }))
+        .map((r) => ({ x: opts.x(r), y: opts.y(r) }))
         .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
 
     const box = chartBox(host, opts.yLabel, opts.caption);
@@ -509,9 +556,10 @@ function deltaScatter(host, opts) {
         return;
     }
 
-    const margin = { top: 8, right: 10, bottom: 44, left: 56 };
-    const w = 300;
-    const h = 240;
+    // Sized so the three splits sit side by side rather than wrapping.
+    const margin = { top: 8, right: 8, bottom: 40, left: 46 };
+    const w = 214;
+    const h = 180;
 
     const svg = d3
         .select(box)
@@ -549,7 +597,7 @@ function deltaScatter(host, opts) {
         .attr("cx", (p) => x(p.x))
         .attr("cy", (p) => y(p.y))
         .attr("r", 2.5)
-        .attr("fill", (p) => (p.set === "test" ? "#9C0D38" : ATTR_COLOR))
+        .attr("fill", opts.color || ATTR_COLOR)
         .attr("fill-opacity", 0.45);
 
     svg.append("text")
@@ -628,11 +676,11 @@ function chartBox(host, heading, caption) {
     const box = document.createElement("div");
     box.style.background = "#fff";
     box.style.borderRadius = "4px";
-    box.style.padding = "12px 14px";
+    box.style.padding = "10px 10px";
 
     const h = document.createElement("p");
     h.style.fontWeight = "700";
-    h.style.fontSize = "13px";
+    h.style.fontSize = "12px";
     h.textContent = heading;
     box.appendChild(h);
 

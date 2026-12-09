@@ -258,8 +258,9 @@ src/
   ui/dataset.js         dataset preview, stats and warnings
   ui/joblist.js         job list panel
   ui/panels.js          Models, Evaluation, Feature Importance, WISP
-  ui/mmp.js             MMP ridgeline (ported from ui.js)
-  ui/heatmaps.js        atom contribution gallery
+  ui/mmp.js             MMP ridgeline; rules drawn as molecules
+  ui/contour.js         contour-map rendering of attributions
+  ui/heatmaps.js        atom contribution gallery (ball / contour renderers)
 ```
 
 ## Conventions

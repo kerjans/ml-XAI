@@ -23,6 +23,7 @@
  */
 
 import { rdkit } from "../chem/rdkit.js";
+import { renderContourMap } from "./contour.js";
 
 /* global d3 */
 
@@ -38,6 +39,37 @@ let currentResult = null;
 let service = null;
 /** Guards against a slow page landing after the user has moved on. */
 let renderToken = 0;
+
+/**
+ * How attributions are drawn.
+ *
+ * "ball-render" colours a disc on each atom: honest about where the numbers
+ * actually live, one per atom. "contour-map-render" treats them as samples of
+ * a continuous field and draws filled contour bands, which is RDKit's
+ * similarity-map idea and reads better as "this region matters".
+ */
+const RENDERERS = ["ball-render", "contour-map-render"];
+const RENDERER_KEY = "wisp.heatmapRenderer";
+let renderer = readRenderer();
+
+function readRenderer() {
+    try {
+        const stored = localStorage.getItem(RENDERER_KEY);
+        if (stored && RENDERERS.indexOf(stored) >= 0) return stored;
+    } catch (err) {
+        // Private browsing; the default is fine.
+    }
+    return "ball-render";
+}
+
+function writeRenderer(value) {
+    renderer = value;
+    try {
+        localStorage.setItem(RENDERER_KEY, value);
+    } catch (err) {
+        /* not important enough to surface */
+    }
+}
 
 /**
  * @param {any} result
@@ -117,7 +149,22 @@ export function renderHeatmaps() {
     const hi = document.createElement("span");
     legend.append(lo, swatch, hi);
 
-    bar.append(prev, label, next, legend);
+    const picker = document.createElement("select");
+    picker.className = "renderer-picker";
+    picker.title = "How attributions are drawn";
+    for (const name of RENDERERS) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        if (name === renderer) option.selected = true;
+        picker.appendChild(option);
+    }
+    picker.addEventListener("change", () => {
+        writeRenderer(picker.value);
+        renderHeatmaps();
+    });
+
+    bar.append(prev, label, next, picker, legend);
     host.appendChild(bar);
 
     const status = document.createElement("p");
@@ -180,11 +227,16 @@ async function fillPage(token, page, slots, els) {
             const attributions = values.get(entry.id);
             if (!li || !attributions) continue;
             const figure = li.querySelector(".zoomable");
-            if (figure) {
-                figure.innerHTML =
-                    renderMolecule({ smiles: entry.smiles, attributions }, vmax) ||
-                    "<p style='font-size:11px'>could not render</p>";
+            if (!figure) continue;
+            const spec = { smiles: entry.smiles, attributions };
+            let markup = null;
+            if (renderer === "contour-map-render") {
+                markup = renderContourMap(spec, vmax, { width: 220, height: 180 });
             }
+            // The contour renderer needs the drawing's own geometry and gives
+            // up if it cannot recover it; fall back rather than show a gap.
+            if (!markup) markup = renderMolecule(spec, vmax);
+            figure.innerHTML = markup || "<p style='font-size:11px'>could not render</p>";
         }
 
         els.status.textContent =
