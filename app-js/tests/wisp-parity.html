@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — delta-analytics parity</title>
+    <link rel="stylesheet" href="parity.css">
+</head>
+
+<body>
+    <h1>Δ-attribution analytics parity</h1>
+    <p class="sub">
+        Checks <code>src/shared/wisp.js</code> against values produced by the real Python
+        functions in <code>WISP/plotting_helper.py</code>
+        (<code>get_r2_and_summed_data_attributions</code>,
+        <code>get_r2_and_summed_data_attributions_const</code>) and
+        <code>WISP.py</code> (<code>MMP_accuracy</code>), over the synthetic pairs built by
+        <code>fixtures/make_wisp_reference.py</code>. Synthetic input is deliberate: the
+        arithmetic is what is under test, and random pairs reach the awkward cases — NaN
+        attributions, ties at exactly zero, pairs straddling the train/test split — far more
+        reliably than real molecules would.
+        Part of the <a href="parity.html">parity suite</a>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="parity-harness.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/wisp.js"></script>
+
+    <script>
+        const suite = new ParitySuite("wisp", "120 synthetic matched pairs");
+
+        (async function () {
+            const out = document.getElementById("out");
+
+            const ref = await (
+                await fetch("fixtures/wisp_reference.json?t=" + Date.now(), { cache: "no-store" })
+            ).json();
+
+            // Rebuild the inputs in the shape wisp.js expects. JSON has no NaN,
+            // so the fixture writes null where Python had one.
+            const attributions = new Map();
+            const predictions = new Map();
+            const targets = new Map();
+            const testIds = new Set();
+            const pairs = [];
+
+            for (const p of ref.pairs) {
+                attributions.set(p.id1, p.attributions1.map((v) => (v === null ? NaN : v)));
+                attributions.set(p.id2, p.attributions2.map((v) => (v === null ? NaN : v)));
+                predictions.set(p.id1, p.prediction1);
+                predictions.set(p.id2, p.prediction2);
+                targets.set(p.id1, p.target1);
+                targets.set(p.id2, p.target2);
+                if (p.set1 === "test") testIds.add(p.id1);
+                if (p.set2 === "test") testIds.add(p.id2);
+                pairs.push({
+                    id1: p.id1, id2: p.id2,
+                    variable1: p.variable1, constant1: p.constant1,
+                    variable2: p.variable2, constant2: p.constant2,
+                });
+            }
+
+            const got = WISP.wisp.analyse(pairs, { attributions, predictions, targets, testIds });
+
+            for (const set of ["training", "test", "all"]) {
+                const want = ref[set];
+                const have = got[set];
+                suite.check(`${set} / pair count`, have.nPairs, want.nPairs, "exact");
+                suite.check(`${set} / r2 dPred vs whole`, have.r2.predictionWhole, want.r2.predictionWhole);
+                suite.check(`${set} / r2 dPred vs fragment`, have.r2.predictionFragment, want.r2.predictionFragment);
+                suite.check(`${set} / r2 dPred vs constant`, have.r2.predictionConstant, want.r2.predictionConstant);
+                suite.check(`${set} / r2 dTarget vs whole`, have.r2.targetWhole, want.r2.targetWhole);
+                suite.check(`${set} / sign accuracy whole`, have.accuracy.whole, want.accuracy.whole);
+                suite.check(`${set} / sign accuracy fragment`, have.accuracy.fragment, want.accuracy.fragment);
+                suite.check(`${set} / constant sigma`, have.constant.std, want.constant.std);
+                suite.check(`${set} / constant mean`, have.constant.mean, want.constant.mean);
+
+                // Bin for bin, against numpy's own histogram.
+                suite.checkSeries(
+                    `${set} / constant histogram counts`,
+                    have.constant.histogram.counts,
+                    want.constant.histogram.counts,
+                    "exact"
+                );
+                suite.checkSeries(
+                    `${set} / constant histogram edges`,
+                    have.constant.histogram.binEdges,
+                    want.constant.histogram.binEdges
+                );
+            }
+
+            // Every individual delta, not only the aggregates: an aggregate can
+            // match while the rows behind it do not.
+            const rowsBySet = { training: [], test: [], all: got.rows };
+            for (const r of got.rows) {
+                if (r.set === "training") rowsBySet.training.push(r);
+                if (r.set === "test") rowsBySet.test.push(r);
+            }
+            for (const set of ["training", "test", "all"]) {
+                for (const [key, field] of [
+                    ["prediction", "deltaPrediction"],
+                    ["whole", "deltaWhole"],
+                    ["fragment", "deltaFragment"],
+                    ["constant", "deltaConstant"],
+                ]) {
+                    suite.checkSeries(
+                        `${set} / per-pair delta ${key}`,
+                        rowsBySet[set].map((r) => r[field]),
+                        ref[set].deltas[key]
+                    );
+                }
+            }
+
+            suite.publish(out);
+        })().catch((err) => suite.fail(document.getElementById("out"), err));
+    </script>
+</body>
+
+</html>

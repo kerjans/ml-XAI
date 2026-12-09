@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — mmpdb parity</title>
+    <link rel="stylesheet" href="parity.css">
+</head>
+
+<body>
+    <h1>mmpdb parity</h1>
+    <p class="sub">
+        Checks <code>src/shared/mmpdb.js</code> against output from the real
+        <code>mmpdb 2.1</code> CLI, run exactly as <code>WISP/create_MMPs.py</code> runs it
+        (<code>fragment --num-cuts 1</code> then <code>index --max-variable-ratio 0.2</code>).
+        Inputs are WISP-standardized, so they are achiral — which is what allows the port to
+        skip mmpdb's chiral enumeration.
+        Part of the <a href="parity.html">parity suite</a>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/d3.v7.min.js"></script>
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="parity-harness.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/molblock.js"></script>
+    <script src="../src/shared/mmpdb.js"></script>
+
+    <script>
+        const suite = new ParitySuite("mmpdb", "real mmpdb 2.1 CLI output");
+
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            function withMol(input, fn) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(input);
+                    if (!mol || !mol.is_valid()) return null;
+                    return fn(mol);
+                } catch (e) {
+                    return null;
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            /** Cache query molecules: the cut SMARTS is reused for every molecule. */
+            const qcache = new Map();
+            function qmol(smarts) {
+                let q = qcache.get(smarts);
+                if (q === undefined) {
+                    q = RDKit.get_qmol(smarts);
+                    qcache.set(smarts, q);
+                }
+                return q;
+            }
+
+            const chem = {
+                canonicalize: (s) => withMol(s, (m) => m.get_smiles()),
+                heavyAtomCount: (s) => withMol(s, (m) => m.get_num_atoms()),
+                smilesToMolblock: (s) => withMol(s, (m) => m.get_molblock()),
+                molblockToSmiles: (mb) => withMol(mb, (m) => m.get_smiles()),
+                // RDKit.js returns "{}" rather than "[]" when nothing matches.
+                matchSmarts: (s, smarts) =>
+                    withMol(s, (m) => {
+                        const q = qmol(smarts);
+                        if (!q) return [];
+                        try {
+                            const parsed = JSON.parse(m.get_substruct_matches(q));
+                            return Array.isArray(parsed) ? parsed : [];
+                        } catch (e) {
+                            return [];
+                        }
+                    }) || [],
+                // [[atomIdx, "(?)" | "(R)" | "(S)"], ...]
+                stereoTags: (input) =>
+                    withMol(input, (m) => {
+                        try {
+                            return JSON.parse(m.get_stereo_tags()).CIP_atoms || [];
+                        } catch (e) {
+                            return [];
+                        }
+                    }) || [],
+                implicitHs: (s) =>
+                    withMol(s, (m) => {
+                        const doc = JSON.parse(m.get_json());
+                        const mol = doc.molecules && doc.molecules[0];
+                        if (!mol) return null;
+                        const d = (doc.defaults && doc.defaults.atom) || {};
+                        const fallback = d.impHs || 0;
+                        return mol.atoms.map((a) =>
+                            a.impHs === undefined ? fallback : a.impHs
+                        );
+                    }),
+            };
+
+            // Cache-busted: the fixture is regenerated whenever the reference
+            // script is re-run, and a stale copy would silently pass.
+            const fixture = await (
+                await fetch("fixtures/mmp_delaney.json?t=" + Date.now(), { cache: "no-store" })
+            ).json();
+
+            const t0 = performance.now();
+            const pairs = WISP.mmpdb.run(fixture.records, chem, {
+                fragment: { numCuts: 1 },
+                index: { maxVariableRatio: 0.2 },
+            });
+            const elapsed = performance.now() - t0;
+
+            const key = (p) => [p.id1, p.id2, p.transformation, p.constant].join("|");
+            // mmpdb's row order within a constant group is reproduced, but the
+            // direction of a pair is an arbitrary convention; compare unordered.
+            const normKey = (p) => {
+                const forward = key(p);
+                const [a, b] = p.transformation.split(">>");
+                const reverse = [p.id2, p.id1, b + ">>" + a, p.constant].join("|");
+                return forward < reverse ? forward : reverse;
+            };
+
+            const expected = new Map(fixture.pairs.map((p) => [normKey(p), p]));
+            const actual = new Map(pairs.map((p) => [normKey(p), p]));
+
+            const missing = [];
+            for (const [k, p] of expected) if (!actual.has(k)) missing.push(p);
+            const extra = [];
+            for (const [k, p] of actual) if (!expected.has(k)) extra.push(p);
+            const matched = expected.size - missing.length;
+
+            suite.check("pairs produced", actual.size, expected.size, "exact");
+            suite.check("pairs mmpdb found that we did not", missing.length, 0, "exact");
+            suite.check("pairs we found that mmpdb did not", extra.length, 0, "exact");
+            suite.checkRate("transformation + constant, matched unordered", matched, expected.size, 1);
+            suite.note(
+                `${fixture.records.length} molecules fragmented and indexed in ${elapsed.toFixed(0)} ms. ` +
+                `A pair's direction is an arbitrary convention in mmpdb, so pairs are matched unordered.`
+            );
+            suite.publish(out);
+
+            function table(title, rows) {
+                if (!rows.length) return;
+                const h = document.createElement("h2");
+                h.textContent = title + " (" + rows.length + " shown)";
+                out.appendChild(h);
+                const t = document.createElement("table");
+                t.innerHTML = "<tr><th>id1</th><th>id2</th><th>transformation</th><th>constant</th></tr>";
+                for (const p of rows) {
+                    const tr = document.createElement("tr");
+                    for (const v of [p.id1, p.id2, p.transformation, p.constant]) {
+                        const td = document.createElement("td");
+                        td.textContent = v;
+                        tr.appendChild(td);
+                    }
+                    t.appendChild(tr);
+                }
+                out.appendChild(t);
+            }
+
+            table("missing — mmpdb found these, we did not", missing.slice(0, 25));
+            table("extra — we found these, mmpdb did not", extra.slice(0, 25));
+        })().catch((err) => suite.fail(document.getElementById("out"), err));
+    </script>
+</body>
+
+</html>

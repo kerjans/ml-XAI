@@ -1,0 +1,380 @@
+/**
+ * Atom contribution gallery.
+ *
+ * Paginated 16 per page in 4 columns, with one shared colour bar — the same
+ * layout as the Python gallery, except the molecules are rendered live by
+ * RDKit.js instead of being 300x300 PNGs fetched from a server.
+ *
+ * The colour-scale rules are the real ones from plotting_helper.generate_heatmap:
+ *   - vmax = 70th percentile of each molecule's max |attribution| (regression)
+ *   - vmax = 0.7 fixed (classification)
+ *   - vmin = -vmax, weights clipped into [vmin, vmax]
+ *   - diverging #10384f -> white -> #9C0D38
+ *
+ * Not ported: RDKit's similarity-map Gaussian field. Atoms are highlighted
+ * individually here, which reads cleanly but is not the same picture as the
+ * Python version.
+ *
+ * Attributions are computed on demand, a page at a time, by
+ * src/state/attributions.js — the whole-dataset pass cost 44s and nobody looks
+ * at seventy pages. The dataset-wide colour scale comes from that module's
+ * calibration sample rather than from every molecule, so it is fixed from the
+ * first page onward and tiles never silently recolour.
+ */
+
+import { rdkit } from "../chem/rdkit.js";
+import { renderContourMap } from "./contour.js";
+
+/* global d3 */
+
+const PAGE_SIZE = 16;
+
+const NEG = "#10384f";
+const POS = "#9C0D38";
+
+let currentPage = 0;
+/** @type {any} */
+let currentResult = null;
+/** @type {any} */
+let service = null;
+/** Guards against a slow page landing after the user has moved on. */
+let renderToken = 0;
+
+/**
+ * How attributions are drawn.
+ *
+ * "ball-render" colours a disc on each atom: honest about where the numbers
+ * actually live, one per atom. "contour-map-render" treats them as samples of
+ * a continuous field and draws filled contour bands, which is RDKit's
+ * similarity-map idea and reads better as "this region matters".
+ */
+const RENDERERS = ["ball-render", "contour-map-render"];
+const RENDERER_KEY = "wisp.heatmapRenderer";
+let renderer = readRenderer();
+
+function readRenderer() {
+    try {
+        const stored = localStorage.getItem(RENDERER_KEY);
+        if (stored && RENDERERS.indexOf(stored) >= 0) return stored;
+    } catch (err) {
+        // Private browsing; the default is fine.
+    }
+    return "ball-render";
+}
+
+function writeRenderer(value) {
+    renderer = value;
+    try {
+        localStorage.setItem(RENDERER_KEY, value);
+    } catch (err) {
+        /* not important enough to surface */
+    }
+}
+
+/**
+ * @param {any} result
+ * @param {any} [attributionService]
+ */
+export function setHeatmapData(result, attributionService) {
+    currentResult = result;
+    service = attributionService || null;
+    currentPage = 0;
+}
+
+export function renderHeatmaps() {
+    const host = document.getElementById("panel-heatmaps");
+    if (!host) return;
+    host.textContent = "";
+
+    const entries = (currentResult && currentResult.molecules) || [];
+    if (!currentResult || !entries.length) {
+        const p = document.createElement("p");
+        p.className = "placeholder";
+        p.textContent = "No atom contributions — select a finished job.";
+        host.appendChild(p);
+        return;
+    }
+    if (!service || !service.available) {
+        const p = document.createElement("p");
+        p.className = "placeholder";
+        p.textContent =
+            "Atom attributions were skipped for this job. Submit it again with the box " +
+            "unticked to compute them.";
+        host.appendChild(p);
+        return;
+    }
+
+    const token = ++renderToken;
+    const nPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+    currentPage = Math.min(currentPage, nPages - 1);
+    const start = currentPage * PAGE_SIZE;
+    const page = entries.slice(start, start + PAGE_SIZE);
+
+    const title = document.createElement("p");
+    title.className = "panel-title";
+    title.textContent = `Atom contributions — ${entries.length} molecule(s)`;
+    host.appendChild(title);
+
+    // --- controls
+    const bar = document.createElement("div");
+    bar.className = "gallery-bar";
+
+    const prev = document.createElement("button");
+    prev.className = "nav-button";
+    prev.textContent = "<";
+    prev.disabled = currentPage === 0;
+    prev.addEventListener("click", () => {
+        currentPage = Math.max(0, currentPage - 1);
+        renderHeatmaps();
+    });
+
+    const label = document.createElement("span");
+    label.style.fontSize = "12px";
+    label.textContent = `${currentPage + 1} / ${nPages}`;
+
+    const next = document.createElement("button");
+    next.className = "nav-button";
+    next.textContent = ">";
+    next.disabled = currentPage >= nPages - 1;
+    next.addEventListener("click", () => {
+        currentPage = Math.min(nPages - 1, currentPage + 1);
+        renderHeatmaps();
+    });
+
+    const legend = document.createElement("div");
+    legend.className = "legend-wrap";
+    const lo = document.createElement("span");
+    const swatch = document.createElement("div");
+    swatch.className = "legend-bar";
+    const hi = document.createElement("span");
+    legend.append(lo, swatch, hi);
+
+    const picker = document.createElement("select");
+    picker.className = "renderer-picker";
+    picker.title = "How attributions are drawn";
+    for (const name of RENDERERS) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        if (name === renderer) option.selected = true;
+        picker.appendChild(option);
+    }
+    picker.addEventListener("change", () => {
+        writeRenderer(picker.value);
+        renderHeatmaps();
+    });
+
+    bar.append(prev, label, next, picker, legend);
+    host.appendChild(bar);
+
+    const status = document.createElement("p");
+    status.className = "gallery-status";
+    host.appendChild(status);
+
+    // --- grid, drawn empty and filled in as attributions arrive
+    const list = document.createElement("ul");
+    list.className = "gallery";
+    /** @type {Map<string, HTMLElement>} */
+    const slots = new Map();
+    for (const entry of page) {
+        const li = tile(entry);
+        slots.set(entry.id, li);
+        list.appendChild(li);
+    }
+    host.appendChild(list);
+
+    void fillPage(token, page, slots, { status, lo, hi });
+}
+
+/**
+ * Compute this page's attributions and draw them.
+ *
+ * Calibration happens once per job and is reported separately, because the
+ * first page is the only one that waits for it and a silent few seconds looks
+ * like a hang.
+ */
+async function fillPage(token, page, slots, els) {
+    const live = () => token === renderToken;
+
+    try {
+        if (!service.scale) {
+            els.status.textContent = "calibrating the colour scale…";
+            await service.calibrate((done, total) => {
+                if (live()) {
+                    els.status.textContent = `calibrating the colour scale… ${done}/${total}`;
+                }
+            });
+        }
+        if (!live()) return;
+
+        const vmax = currentResult.taskType === "classification" ? 0.7 : service.scale.vmax;
+        els.lo.textContent = (-vmax).toFixed(2);
+        els.hi.textContent = vmax.toFixed(2);
+
+        const pending = page.filter((e) => !service.peek(e.id)).length;
+        if (pending) els.status.textContent = `attributing ${pending} molecule(s)…`;
+
+        const values = await service.ensure(
+            page.map((e) => e.id),
+            (done, total) => {
+                if (live() && total) els.status.textContent = `attributing ${done}/${total}…`;
+            }
+        );
+        if (!live()) return;
+
+        for (const entry of page) {
+            const li = slots.get(entry.id);
+            const attributions = values.get(entry.id);
+            if (!li || !attributions) continue;
+            const figure = li.querySelector(".zoomable");
+            if (!figure) continue;
+            const spec = { smiles: entry.smiles, attributions };
+            let markup = null;
+            if (renderer === "contour-map-render") {
+                markup = renderContourMap(spec, vmax, { width: 220, height: 180 });
+            }
+            // The contour renderer needs the drawing's own geometry and gives
+            // up if it cannot recover it; fall back rather than show a gap.
+            if (!markup) markup = renderMolecule(spec, vmax);
+            figure.innerHTML = markup || "<p style='font-size:11px'>could not render</p>";
+        }
+
+        els.status.textContent =
+            `${service.count}/${service.total} molecules attributed so far · ` +
+            `scale from a ${service.scale.sampleSize}-molecule sample`;
+    } catch (err) {
+        if (live()) {
+            els.status.textContent =
+                "could not attribute this page: " + (err && err.message ? err.message : err);
+        }
+    }
+}
+
+/**
+ * Per-atom colours for one molecule.
+ *
+ * Port of GetSimilarityMapFromWeightsWithScale, including the part that is
+ * easy to mistake for a flourish and is not. Within a molecule the colour
+ * spans that molecule's own range, which is what RDKit's similarity maps do;
+ * on its own that would make a molecule with tiny attributions look exactly as
+ * vivid as one with large ones, and the gallery would be unreadable across
+ * molecules. So each endpoint colour is first faded toward white in proportion
+ * to how far this molecule reaches relative to the dataset-wide scale:
+ *
+ *     scale = clamp(this_extreme / overall_extreme, 0, 1)
+ *     colour = colour * scale + white * (1 - scale)
+ *
+ * A molecule whose attributions are all small comes out pale, a molecule that
+ * reaches the dataset extreme comes out saturated, and the two are comparable
+ * side by side. WISP's own source cites rdkit#7937 for this.
+ *
+ * @param {number[]} attributions
+ * @param {number} vmax dataset-wide scale
+ * @returns {string[]} one CSS colour per atom
+ */
+function moleculeColors(attributions, vmax) {
+    const vmin = -vmax;
+    const clipped = attributions.map((v) => Math.max(vmin, Math.min(vmax, v || 0)));
+    if (!clipped.length) return [];
+
+    const thisMax = Math.max(...clipped);
+    const thisMin = Math.min(...clipped);
+    const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+    const scaleMin = vmin === 0 ? 0 : clamp01(thisMin / vmin);
+    const scaleMax = vmax === 0 ? 0 : clamp01(thisMax / vmax);
+
+    const negColor = d3.interpolateRgb("#ffffff", NEG)(scaleMin);
+    const posColor = d3.interpolateRgb("#ffffff", POS)(scaleMax);
+
+    const maxAbs = Math.max(Math.abs(thisMin), Math.abs(thisMax)) || 1;
+    return clipped.map((value) => {
+        const t = value / maxAbs;
+        return t < 0
+            ? d3.interpolateRgb(negColor, "#ffffff")(1 + t)
+            : d3.interpolateRgb("#ffffff", posColor)(t);
+    });
+}
+
+/**
+ * One gallery cell, drawn before its attributions exist.
+ * @param {{id: string, smiles: string}} entry
+ */
+function tile(entry) {
+    const li = document.createElement("li");
+
+    const figure = document.createElement("div");
+    figure.className = "zoomable";
+    const waiting = document.createElement("div");
+    waiting.className = "tile-waiting";
+    figure.appendChild(waiting);
+    li.appendChild(figure);
+
+    const id = document.createElement("div");
+    id.className = "mol-id";
+    id.textContent = entry.id;
+    li.appendChild(id);
+
+    return li;
+}
+
+/**
+ * Draw one molecule with per-atom highlight colours.
+ *
+ * MinimalLib's get_svg_with_highlights takes a stringified options object. The
+ * exact key names are not in the shipped typings, so this tries the documented
+ * shape and falls back to a plain depiction if the call throws or returns
+ * nothing usable.
+ *
+ * @param {{smiles: string, attributions: number[]}} entry
+ * @param {number} vmax
+ * @returns {string | null}
+ */
+function renderMolecule(entry, vmax) {
+    const RDKit = rdkit();
+    if (!RDKit) return null;
+
+    let mol = null;
+    try {
+        mol = RDKit.get_mol(entry.smiles);
+        if (!mol || !mol.is_valid()) return null;
+
+        // plotting_helper.generate_heatmap bails on anything smaller, because
+        // RDKit's similarity map needs at least a bond to draw against.
+        if (mol.get_num_atoms() < 2) return null;
+
+        const n = Math.min(entry.attributions.length, mol.get_num_atoms());
+        const palette = moleculeColors(entry.attributions.slice(0, n), vmax);
+        /** @type {number[]} */
+        const atoms = [];
+        /** @type {Record<string, number[]>} */
+        const colors = {};
+        for (let i = 0; i < n; i++) {
+            atoms.push(i);
+            const rgb = d3.color(palette[i]);
+            colors[i] = rgb ? [rgb.r / 255, rgb.g / 255, rgb.b / 255] : [1, 1, 1];
+        }
+
+        try {
+            const svg = mol.get_svg_with_highlights(
+                JSON.stringify({
+                    width: 220,
+                    height: 180,
+                    atoms,
+                    highlightAtomColors: colors,
+                    highlightRadius: 0.38,
+                    addStereoAnnotation: false,
+                })
+            );
+            if (svg && svg.indexOf("<svg") >= 0) return svg;
+        } catch (err) {
+            // fall through to the plain depiction
+        }
+
+        return mol.get_svg(220, 180);
+    } catch (err) {
+        return null;
+    } finally {
+        if (mol && mol.delete) mol.delete();
+    }
+}

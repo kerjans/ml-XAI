@@ -1,0 +1,1006 @@
+{
+ "source": "examples/delaney-processed.csv (first 200)",
+ "config": "include_stereoinfo=False, keep_largest_fragment=True, max_num_atoms=1000, max_num_tautomers=10, normalize=True, sanitize_mol=True",
+ "records": [
+  {
+   "input": "OCC3OC(OCC2OC(OC(C#N)c1ccccc1)C(O)C(O)C2O)C(O)C(O)C3O",
+   "python": "N#CC(OC1OC(COC2OC(CO)C(O)C(O)C2O)C(O)C(O)C1O)c1ccccc1",
+   "python_no_tautomer": "N#CC(OC1OC(COC2OC(CO)C(O)C(O)C2O)C(O)C(O)C1O)c1ccccc1"
+  },
+  {
+   "input": "Cc1occc1C(=O)Nc2ccccc2",
+   "python": "Cc1occc1C(=O)Nc1ccccc1",
+   "python_no_tautomer": "Cc1occc1C(=O)Nc1ccccc1"
+  },
+  {
+   "input": "CC(C)=CCCC(C)=CC(=O)",
+   "python": "CC(C)=CCCC(C)=CC=O",
+   "python_no_tautomer": "CC(C)=CCCC(C)=CC=O"
+  },
+  {
+   "input": "c1ccc2c(c1)ccc3c2ccc4c5ccccc5ccc43",
+   "python": "c1ccc2c(c1)ccc1c2ccc2c3ccccc3ccc21",
+   "python_no_tautomer": "c1ccc2c(c1)ccc1c2ccc2c3ccccc3ccc21"
+  },
+  {
+   "input": "c1ccsc1",
+   "python": "c1ccsc1",
+   "python_no_tautomer": "c1ccsc1"
+  },
+  {
+   "input": "c2ccc1scnc1c2",
+   "python": "c1ccc2scnc2c1",
+   "python_no_tautomer": "c1ccc2scnc2c1"
+  },
+  {
+   "input": "Clc1cc(Cl)c(c(Cl)c1)c2c(Cl)cccc2Cl",
+   "python": "Clc1cc(Cl)c(-c2c(Cl)cccc2Cl)c(Cl)c1",
+   "python_no_tautomer": "Clc1cc(Cl)c(-c2c(Cl)cccc2Cl)c(Cl)c1"
+  },
+  {
+   "input": "CC12CCC3C(CCc4cc(O)ccc34)C2CCC1O",
+   "python": "CC12CCC3c4ccc(O)cc4CCC3C1CCC2O",
+   "python_no_tautomer": "CC12CCC3c4ccc(O)cc4CCC3C1CCC2O"
+  },
+  {
+   "input": "ClC4=C(Cl)C5(Cl)C3C1CC(C2OC12)C3C4(Cl)C5(Cl)Cl",
+   "python": "ClC1=C(Cl)C2(Cl)C3C4CC(C5OC45)C3C1(Cl)C2(Cl)Cl",
+   "python_no_tautomer": "ClC1=C(Cl)C2(Cl)C3C4CC(C5OC45)C3C1(Cl)C2(Cl)Cl"
+  },
+  {
+   "input": "COc5cc4OCC3Oc2c1CC(Oc1ccc2C(=O)C3c4cc5OC)C(C)=C",
+   "python": "C=C(C)C1Cc2c(ccc3c2OC2COc4cc(OC)c(OC)cc4C2C3=O)O1",
+   "python_no_tautomer": "C=C(C)C1Cc2c(ccc3c2OC2COc4cc(OC)c(OC)cc4C2C3=O)O1"
+  },
+  {
+   "input": "O=C1CCCN1",
+   "python": "O=C1CCCN1",
+   "python_no_tautomer": "O=C1CCCN1"
+  },
+  {
+   "input": "Clc1ccc2ccccc2c1",
+   "python": "Clc1ccc2ccccc2c1",
+   "python_no_tautomer": "Clc1ccc2ccccc2c1"
+  },
+  {
+   "input": "CCCC=C",
+   "python": "C=CCCC",
+   "python_no_tautomer": "C=CCCC"
+  },
+  {
+   "input": "CCC1(C(=O)NCNC1=O)c2ccccc2",
+   "python": "CCC1(c2ccccc2)C(=O)NCNC1=O",
+   "python_no_tautomer": "CCC1(c2ccccc2)C(=O)NCNC1=O"
+  },
+  {
+   "input": "CCCCCCCCCCCCCC",
+   "python": "CCCCCCCCCCCCCC",
+   "python_no_tautomer": "CCCCCCCCCCCCCC"
+  },
+  {
+   "input": "CC(C)Cl",
+   "python": "CC(C)Cl",
+   "python_no_tautomer": "CC(C)Cl"
+  },
+  {
+   "input": "CCC(C)CO",
+   "python": "CCC(C)CO",
+   "python_no_tautomer": "CCC(C)CO"
+  },
+  {
+   "input": "N#Cc1ccccc1",
+   "python": "N#Cc1ccccc1",
+   "python_no_tautomer": "N#Cc1ccccc1"
+  },
+  {
+   "input": "CCOP(=S)(OCC)Oc1cc(C)nc(n1)C(C)C",
+   "python": "CCOP(=S)(OCC)Oc1cc(C)nc(C(C)C)n1",
+   "python_no_tautomer": "CCOP(=S)(OCC)Oc1cc(C)nc(C(C)C)n1"
+  },
+  {
+   "input": "CCCCCCCCCC(C)O",
+   "python": "CCCCCCCCCC(C)O",
+   "python_no_tautomer": "CCCCCCCCCC(C)O"
+  },
+  {
+   "input": "Clc1ccc(c(Cl)c1)c2c(Cl)ccc(Cl)c2Cl",
+   "python": "Clc1ccc(-c2c(Cl)ccc(Cl)c2Cl)c(Cl)c1",
+   "python_no_tautomer": "Clc1ccc(-c2c(Cl)ccc(Cl)c2Cl)c(Cl)c1"
+  },
+  {
+   "input": "O=c2[nH]c1CCCc1c(=O)n2C3CCCCC3",
+   "python": "O=c1[nH]c2c(c(=O)n1C1CCCCC1)CCC2",
+   "python_no_tautomer": "O=c1[nH]c2c(c(=O)n1C1CCCCC1)CCC2"
+  },
+  {
+   "input": "CCOP(=S)(OCC)SCSCC",
+   "python": "CCOP(=S)(OCC)SCSCC",
+   "python_no_tautomer": "CCOP(=S)(OCC)SCSCC"
+  },
+  {
+   "input": "CCOc1ccc(NC(=O)C)cc1",
+   "python": "CCOc1ccc(NC(C)=O)cc1",
+   "python_no_tautomer": "CCOc1ccc(NC(C)=O)cc1"
+  },
+  {
+   "input": "CCN(CC)c1c(cc(c(N)c1N(=O)=O)C(F)(F)F)N(=O)=O",
+   "python": "CCN(CC)c1c([N+](=O)[O-])cc(C(F)(F)F)c(N)c1[N+](=O)[O-]",
+   "python_no_tautomer": "CCN(CC)c1c([N+](=O)[O-])cc(C(F)(F)F)c(N)c1[N+](=O)[O-]"
+  },
+  {
+   "input": "CCCCCCCO",
+   "python": "CCCCCCCO",
+   "python_no_tautomer": "CCCCCCCO"
+  },
+  {
+   "input": "Cn1c(=O)n(C)c2nc[nH]c2c1=O",
+   "python": "Cn1c(=O)c2[nH]cnc2n(C)c1=O",
+   "python_no_tautomer": "Cn1c(=O)c2[nH]cnc2n(C)c1=O"
+  },
+  {
+   "input": "CCCCC1(CC)C(=O)NC(=O)NC1=O",
+   "python": "CCCCC1(CC)C(=O)NC(=O)NC1=O",
+   "python_no_tautomer": "CCCCC1(CC)C(=O)NC(=O)NC1=O"
+  },
+  {
+   "input": "ClC(Cl)=C(c1ccc(Cl)cc1)c2ccc(Cl)cc2",
+   "python": "ClC(Cl)=C(c1ccc(Cl)cc1)c1ccc(Cl)cc1",
+   "python_no_tautomer": "ClC(Cl)=C(c1ccc(Cl)cc1)c1ccc(Cl)cc1"
+  },
+  {
+   "input": "CCCCCCCC(=O)OC",
+   "python": "CCCCCCCC(=O)OC",
+   "python_no_tautomer": "CCCCCCCC(=O)OC"
+  },
+  {
+   "input": "CCc1ccc(CC)cc1",
+   "python": "CCc1ccc(CC)cc1",
+   "python_no_tautomer": "CCc1ccc(CC)cc1"
+  },
+  {
+   "input": "CCOP(=S)(OCC)SCSC(C)(C)C",
+   "python": "CCOP(=S)(OCC)SCSC(C)(C)C",
+   "python_no_tautomer": "CCOP(=S)(OCC)SCSC(C)(C)C"
+  },
+  {
+   "input": "COC(=O)Nc1cccc(OC(=O)Nc2cccc(C)c2)c1",
+   "python": "COC(=O)Nc1cccc(OC(=O)Nc2cccc(C)c2)c1",
+   "python_no_tautomer": "COC(=O)Nc1cccc(OC(=O)Nc2cccc(C)c2)c1"
+  },
+  {
+   "input": "ClC(=C)Cl",
+   "python": "C=C(Cl)Cl",
+   "python_no_tautomer": "C=C(Cl)Cl"
+  },
+  {
+   "input": "Cc1cccc2c1Cc3ccccc32",
+   "python": "Cc1cccc2c1Cc1ccccc1-2",
+   "python_no_tautomer": "Cc1cccc2c1Cc1ccccc1-2"
+  },
+  {
+   "input": "CCCCC=O",
+   "python": "CCCCC=O",
+   "python_no_tautomer": "CCCCC=O"
+  },
+  {
+   "input": "N(c1ccccc1)c2ccccc2",
+   "python": "c1ccc(Nc2ccccc2)cc1",
+   "python_no_tautomer": "c1ccc(Nc2ccccc2)cc1"
+  },
+  {
+   "input": "CN(C)C(=O)SCCCCOc1ccccc1",
+   "python": "CN(C)C(=O)SCCCCOc1ccccc1",
+   "python_no_tautomer": "CN(C)C(=O)SCCCCOc1ccccc1"
+  },
+  {
+   "input": "CCCOP(=S)(OCCC)SCC(=O)N1CCCCC1C",
+   "python": "CCCOP(=S)(OCCC)SCC(=O)N1CCCCC1C",
+   "python_no_tautomer": "CCCOP(=S)(OCCC)SCC(=O)N1CCCCC1C"
+  },
+  {
+   "input": "CCCCCCCI",
+   "python": "CCCCCCCI",
+   "python_no_tautomer": "CCCCCCCI"
+  },
+  {
+   "input": "c1c(Cl)cccc1c2ccccc2",
+   "python": "Clc1cccc(-c2ccccc2)c1",
+   "python_no_tautomer": "Clc1cccc(-c2ccccc2)c1"
+  },
+  {
+   "input": "OCCCC=C",
+   "python": "C=CCCCO",
+   "python_no_tautomer": "C=CCCCO"
+  },
+  {
+   "input": "O=C2NC(=O)C1(CCC1)C(=O)N2",
+   "python": "O=C1NC(=O)C2(CCC2)C(=O)N1",
+   "python_no_tautomer": "O=C1NC(=O)C2(CCC2)C(=O)N1"
+  },
+  {
+   "input": "CC(C)C1CCC(C)CC1O",
+   "python": "CC1CCC(C(C)C)C(O)C1",
+   "python_no_tautomer": "CC1CCC(C(C)C)C(O)C1"
+  },
+  {
+   "input": "CC(C)OC=O",
+   "python": "CC(C)OC=O",
+   "python_no_tautomer": "CC(C)OC=O"
+  },
+  {
+   "input": "CCCCCC(C)O",
+   "python": "CCCCCC(C)O",
+   "python_no_tautomer": "CCCCCC(C)O"
+  },
+  {
+   "input": "CC(=O)Nc1ccc(Br)cc1",
+   "python": "CC(=O)Nc1ccc(Br)cc1",
+   "python_no_tautomer": "CC(=O)Nc1ccc(Br)cc1"
+  },
+  {
+   "input": "c1ccccc1n2ncc(N)c(Br)c2(=O)",
+   "python": "Nc1cnn(-c2ccccc2)c(=O)c1Br",
+   "python_no_tautomer": "Nc1cnn(-c2ccccc2)c(=O)c1Br"
+  },
+  {
+   "input": "COC(=O)C1=C(C)NC(=C(C1c2ccccc2N(=O)=O)C(=O)OC)C",
+   "python": "COC(=O)C1=C(C)N=C(C)C(C(=O)OC)C1c1ccccc1[N+](=O)[O-]",
+   "python_no_tautomer": "COC(=O)C1=C(C)NC(C)=C(C(=O)OC)C1c1ccccc1[N+](=O)[O-]"
+  },
+  {
+   "input": "c2c(C)cc1nc(C)ccc1c2",
+   "python": "Cc1ccc2ccc(C)nc2c1",
+   "python_no_tautomer": "Cc1ccc2ccc(C)nc2c1"
+  },
+  {
+   "input": "CCCCCCC#C",
+   "python": "C#CCCCCCC",
+   "python_no_tautomer": "C#CCCCCCC"
+  },
+  {
+   "input": "CCC1(C(=O)NC(=O)NC1=O)C2=CCCCC2",
+   "python": "CCC1(C2=CCCCC2)C(=O)NC(=O)NC1=O",
+   "python_no_tautomer": "CCC1(C2=CCCCC2)C(=O)NC(=O)NC1=O"
+  },
+  {
+   "input": "c1ccc2c(c1)ccc3c4ccccc4ccc23",
+   "python": "c1ccc2c(c1)ccc1c3ccccc3ccc21",
+   "python_no_tautomer": "c1ccc2c(c1)ccc1c3ccccc3ccc21"
+  },
+  {
+   "input": "CCC(C)n1c(=O)[nH]c(C)c(Br)c1=O",
+   "python": "CCC(C)n1c(=O)[nH]c(C)c(Br)c1=O",
+   "python_no_tautomer": "CCC(C)n1c(=O)[nH]c(C)c(Br)c1=O"
+  },
+  {
+   "input": "Clc1cccc(c1Cl)c2c(Cl)c(Cl)cc(Cl)c2Cl",
+   "python": "Clc1cccc(-c2c(Cl)c(Cl)cc(Cl)c2Cl)c1Cl",
+   "python_no_tautomer": "Clc1cccc(-c2c(Cl)c(Cl)cc(Cl)c2Cl)c1Cl"
+  },
+  {
+   "input": "Cc1ccccc1O",
+   "python": "Cc1ccccc1O",
+   "python_no_tautomer": "Cc1ccccc1O"
+  },
+  {
+   "input": "CC(C)CCC(C)(C)C",
+   "python": "CC(C)CCC(C)(C)C",
+   "python_no_tautomer": "CC(C)CCC(C)(C)C"
+  },
+  {
+   "input": "Cc1ccc(C)c2ccccc12",
+   "python": "Cc1ccc(C)c2ccccc12",
+   "python_no_tautomer": "Cc1ccc(C)c2ccccc12"
+  },
+  {
+   "input": "Cc1cc2c3ccccc3ccc2c4ccccc14",
+   "python": "Cc1cc2c3ccccc3ccc2c2ccccc12",
+   "python_no_tautomer": "Cc1cc2c3ccccc3ccc2c2ccccc12"
+  },
+  {
+   "input": "CCCC(=O)C",
+   "python": "CCCC(C)=O",
+   "python_no_tautomer": "CCCC(C)=O"
+  },
+  {
+   "input": "Clc1cc(Cl)c(Cl)c(c1Cl)c2c(Cl)c(Cl)cc(Cl)c2Cl",
+   "python": "Clc1cc(Cl)c(Cl)c(-c2c(Cl)c(Cl)cc(Cl)c2Cl)c1Cl",
+   "python_no_tautomer": "Clc1cc(Cl)c(Cl)c(-c2c(Cl)c(Cl)cc(Cl)c2Cl)c1Cl"
+  },
+  {
+   "input": "CCCOC(=O)CC",
+   "python": "CCCOC(=O)CC",
+   "python_no_tautomer": "CCCOC(=O)CC"
+  },
+  {
+   "input": "CC34CC(O)C1(F)C(CCC2=CC(=O)C=CC12C)C3CC(O)C4(O)C(=O)CO",
+   "python": "CC12C=CC(=O)C=C1CCC1C3CC(O)C(O)(C(=O)CO)C3(C)CC(O)C12F",
+   "python_no_tautomer": "CC12C=CC(=O)C=C1CCC1C3CC(O)C(O)(C(=O)CO)C3(C)CC(O)C12F"
+  },
+  {
+   "input": "Nc1ccc(O)cc1",
+   "python": "Nc1ccc(O)cc1",
+   "python_no_tautomer": "Nc1ccc(O)cc1"
+  },
+  {
+   "input": "O=C(Cn1ccnc1N(=O)=O)NCc2ccccc2",
+   "python": "O=C(Cn1ccnc1[N+](=O)[O-])NCc1ccccc1",
+   "python_no_tautomer": "O=C(Cn1ccnc1[N+](=O)[O-])NCc1ccccc1"
+  },
+  {
+   "input": "OC4=C(C1CCC(CC1)c2ccc(Cl)cc2)C(=O)c3ccccc3C4=O",
+   "python": "Oc1c(C2=CCC(c3ccc(Cl)cc3)CC2)c(O)c2ccccc2c1O",
+   "python_no_tautomer": "O=C1C(O)=C(C2CCC(c3ccc(Cl)cc3)CC2)C(=O)c2ccccc21"
+  },
+  {
+   "input": "CCNc1nc(Cl)nc(n1)N(CC)CC",
+   "python": "CCNc1nc(Cl)nc(N(CC)CC)n1",
+   "python_no_tautomer": "CCNc1nc(Cl)nc(N(CC)CC)n1"
+  },
+  {
+   "input": "NC(=O)c1cnccn1",
+   "python": "NC(=O)c1cnccn1",
+   "python_no_tautomer": "NC(=O)c1cnccn1"
+  },
+  {
+   "input": "CCC(Br)(CC)C(=O)NC(N)=O",
+   "python": "CCC(Br)(CC)C(=O)NC(N)=O",
+   "python_no_tautomer": "CCC(Br)(CC)C(=O)NC(N)=O"
+  },
+  {
+   "input": "Clc1ccccc1c2ccccc2Cl",
+   "python": "Clc1ccccc1-c1ccccc1Cl",
+   "python_no_tautomer": "Clc1ccccc1-c1ccccc1Cl"
+  },
+  {
+   "input": "O=C2CN(N=Cc1ccc(o1)N(=O)=O)C(=O)N2",
+   "python": "O=c1[nH]c(O)cn1N=Cc1ccc([N+](=O)[O-])o1",
+   "python_no_tautomer": "O=C1CN(N=Cc2ccc([N+](=O)[O-])o2)C(=O)N1"
+  },
+  {
+   "input": "Clc2ccc(Oc1ccc(cc1)N(=O)=O)c(Cl)c2",
+   "python": "O=[N+]([O-])c1ccc(Oc2ccc(Cl)cc2Cl)cc1",
+   "python_no_tautomer": "O=[N+]([O-])c1ccc(Oc2ccc(Cl)cc2Cl)cc1"
+  },
+  {
+   "input": "CC1(C)C2CCC1(C)C(=O)C2",
+   "python": "CC12CCC(CC1=O)C2(C)C",
+   "python_no_tautomer": "CC12CCC(CC1=O)C2(C)C"
+  },
+  {
+   "input": "O=C1NC(=O)NC(=O)C1(CC=C)c1ccccc1",
+   "python": "C=CCC1(c2ccccc2)C(=O)NC(=O)NC1=O",
+   "python_no_tautomer": "C=CCC1(c2ccccc2)C(=O)NC(=O)NC1=O"
+  },
+  {
+   "input": "CCCCC(=O)OCC",
+   "python": "CCCCC(=O)OCC",
+   "python_no_tautomer": "CCCCC(=O)OCC"
+  },
+  {
+   "input": "CC(C)CCOC(=O)C",
+   "python": "CC(=O)OCCC(C)C",
+   "python_no_tautomer": "CC(=O)OCCC(C)C"
+  },
+  {
+   "input": "O=C1N(COC(=O)CCCCC)C(=O)C(N1)(c2ccccc2)c3ccccc3",
+   "python": "CCCCCC(=O)OCN1C(=O)NC(c2ccccc2)(c2ccccc2)C1=O",
+   "python_no_tautomer": "CCCCCC(=O)OCN1C(=O)NC(c2ccccc2)(c2ccccc2)C1=O"
+  },
+  {
+   "input": "Clc1cccc(c1)c2cc(Cl)ccc2Cl",
+   "python": "Clc1cccc(-c2cc(Cl)ccc2Cl)c1",
+   "python_no_tautomer": "Clc1cccc(-c2cc(Cl)ccc2Cl)c1"
+  },
+  {
+   "input": "CCCBr",
+   "python": "CCCBr",
+   "python_no_tautomer": "CCCBr"
+  },
+  {
+   "input": "CCCC1COC(Cn2cncn2)(O1)c3ccc(Cl)cc3Cl",
+   "python": "CCCC1COC(Cn2cncn2)(c2ccc(Cl)cc2Cl)O1",
+   "python_no_tautomer": "CCCC1COC(Cn2cncn2)(c2ccc(Cl)cc2Cl)O1"
+  },
+  {
+   "input": "COP(=S)(OC)SCC(=O)N(C)C=O",
+   "python": "COP(=S)(OC)SCC(=O)N(C)C=O",
+   "python_no_tautomer": "COP(=S)(OC)SCC(=O)N(C)C=O"
+  },
+  {
+   "input": "Cc1ncnc2nccnc12",
+   "python": "Cc1ncnc2nccnc12",
+   "python_no_tautomer": "Cc1ncnc2nccnc12"
+  },
+  {
+   "input": "NC(=S)N",
+   "python": "NC(N)=S",
+   "python_no_tautomer": "NC(N)=S"
+  },
+  {
+   "input": "Cc1ccc(C)cc1",
+   "python": "Cc1ccc(C)cc1",
+   "python_no_tautomer": "Cc1ccc(C)cc1"
+  },
+  {
+   "input": "CCc1ccccc1CC",
+   "python": "CCc1ccccc1CC",
+   "python_no_tautomer": "CCc1ccccc1CC"
+  },
+  {
+   "input": "ClC(Cl)(Cl)C(Cl)(Cl)Cl",
+   "python": "ClC(Cl)(Cl)C(Cl)(Cl)Cl",
+   "python_no_tautomer": "ClC(Cl)(Cl)C(Cl)(Cl)Cl"
+  },
+  {
+   "input": "CC(C)C(C(=O)OC(C#N)c1cccc(Oc2ccccc2)c1)c3ccc(OC(F)F)cc3",
+   "python": "CC(C)C(C(=O)OC(C#N)c1cccc(Oc2ccccc2)c1)c1ccc(OC(F)F)cc1",
+   "python_no_tautomer": "CC(C)C(C(=O)OC(C#N)c1cccc(Oc2ccccc2)c1)c1ccc(OC(F)F)cc1"
+  },
+  {
+   "input": "CCCN(=O)=O",
+   "python": "CCC[N+](=O)[O-]",
+   "python_no_tautomer": "CCC[N+](=O)[O-]"
+  },
+  {
+   "input": "CC(C)C1CCC(C)CC1=O",
+   "python": "CC1CCC(C(C)C)C(=O)C1",
+   "python_no_tautomer": "CC1CCC(C(C)C)C(=O)C1"
+  },
+  {
+   "input": "CCN2c1cc(Cl)ccc1NC(=O)c3cccnc23",
+   "python": "CCN1c2cc(Cl)ccc2NC(=O)c2cccnc21",
+   "python_no_tautomer": "CCN1c2cc(Cl)ccc2NC(=O)c2cccnc21"
+  },
+  {
+   "input": "O=N(=O)c1c(Cl)c(Cl)ccc1",
+   "python": "O=[N+]([O-])c1cccc(Cl)c1Cl",
+   "python_no_tautomer": "O=[N+]([O-])c1cccc(Cl)c1Cl"
+  },
+  {
+   "input": "CCCC(C)C1(CC=C)C(=O)NC(=S)NC1=O",
+   "python": "C=CCC1(C(C)CCC)C(=O)NC(=S)NC1=O",
+   "python_no_tautomer": "C=CCC1(C(C)CCC)C(=O)NC(=S)NC1=O"
+  },
+  {
+   "input": "c1ccc2c(c1)c3cccc4cccc2c34",
+   "python": "c1ccc2c(c1)-c1cccc3cccc-2c13",
+   "python_no_tautomer": "c1ccc2c(c1)-c1cccc3cccc-2c13"
+  },
+  {
+   "input": "CCCOC(C)C",
+   "python": "CCCOC(C)C",
+   "python_no_tautomer": "CCCOC(C)C"
+  },
+  {
+   "input": "Cc1cc(C)c2ccccc2c1",
+   "python": "Cc1cc(C)c2ccccc2c1",
+   "python_no_tautomer": "Cc1cc(C)c2ccccc2c1"
+  },
+  {
+   "input": "CCC(=C(CC)c1ccc(O)cc1)c2ccc(O)cc2",
+   "python": "CC=C(c1ccc(O)cc1)C(CC)c1ccc(O)cc1",
+   "python_no_tautomer": "CCC(=C(CC)c1ccc(O)cc1)c1ccc(O)cc1"
+  },
+  {
+   "input": "c1(C#N)c(Cl)c(C#N)c(Cl)c(Cl)c(Cl)1",
+   "python": "N#Cc1c(Cl)c(Cl)c(Cl)c(C#N)c1Cl",
+   "python_no_tautomer": "N#Cc1c(Cl)c(Cl)c(Cl)c(C#N)c1Cl"
+  },
+  {
+   "input": "Clc1ccc(Cl)c(c1)c2ccc(Cl)c(Cl)c2",
+   "python": "Clc1ccc(Cl)c(-c2ccc(Cl)c(Cl)c2)c1",
+   "python_no_tautomer": "Clc1ccc(Cl)c(-c2ccc(Cl)c(Cl)c2)c1"
+  },
+  {
+   "input": "C1OC1c2ccccc2",
+   "python": "c1ccc(C2CO2)cc1",
+   "python_no_tautomer": "c1ccc(C2CO2)cc1"
+  },
+  {
+   "input": "CC(C)c1ccccc1",
+   "python": "CC(C)c1ccccc1",
+   "python_no_tautomer": "CC(C)c1ccccc1"
+  },
+  {
+   "input": "CC12CCC3C(CCC4=CC(=O)CCC34C)C2CCC1C(=O)CO",
+   "python": "CC12CCC(=O)C=C1CCC1C2CCC2(C)C(C(=O)CO)CCC12",
+   "python_no_tautomer": "CC12CCC(=O)C=C1CCC1C2CCC2(C)C(C(=O)CO)CCC12"
+  },
+  {
+   "input": "c2(Cl)c(Cl)c(Cl)c1nccnc1c2(Cl)",
+   "python": "Clc1c(Cl)c(Cl)c2nccnc2c1Cl",
+   "python_no_tautomer": "Clc1c(Cl)c(Cl)c2nccnc2c1Cl"
+  },
+  {
+   "input": "C1OC(O)C(O)C(O)C1O",
+   "python": "OC1COC(O)C(O)C1O",
+   "python_no_tautomer": "OC1COC(O)C(O)C1O"
+  },
+  {
+   "input": "ClCCl",
+   "python": "ClCCl",
+   "python_no_tautomer": "ClCCl"
+  },
+  {
+   "input": "CCc1cccc2ccccc12",
+   "python": "CCc1cccc2ccccc12",
+   "python_no_tautomer": "CCc1cccc2ccccc12"
+  },
+  {
+   "input": "COC=O",
+   "python": "COC=O",
+   "python_no_tautomer": "COC=O"
+  },
+  {
+   "input": "Oc1ccccc1N(=O)=O",
+   "python": "O=[N+]([O-])c1ccccc1O",
+   "python_no_tautomer": "O=[N+]([O-])c1ccccc1O"
+  },
+  {
+   "input": "Cc1c[nH]c(=O)[nH]c1=O",
+   "python": "Cc1c[nH]c(=O)[nH]c1=O",
+   "python_no_tautomer": "Cc1c[nH]c(=O)[nH]c1=O"
+  },
+  {
+   "input": "CC(C)C",
+   "python": "CC(C)C",
+   "python_no_tautomer": "CC(C)C"
+  },
+  {
+   "input": "OCC1OC(C(O)C1O)n2cnc3c(O)ncnc23",
+   "python": "O=c1[nH]cnc2c1ncn2C1OC(CO)C(O)C1O",
+   "python_no_tautomer": "OCC1OC(n2cnc3c(O)ncnc32)C(O)C1O"
+  },
+  {
+   "input": "Oc1c(I)cc(C#N)cc1I",
+   "python": "N#Cc1cc(I)c(O)c(I)c1",
+   "python_no_tautomer": "N#Cc1cc(I)c(O)c(I)c1"
+  },
+  {
+   "input": "Oc1ccc(Cl)cc1C(=O)Nc2ccc(cc2Cl)N(=O)=O",
+   "python": "O=C(Nc1ccc([N+](=O)[O-])cc1Cl)c1cc(Cl)ccc1O",
+   "python_no_tautomer": "O=C(Nc1ccc([N+](=O)[O-])cc1Cl)c1cc(Cl)ccc1O"
+  },
+  {
+   "input": "CCCCC",
+   "python": "CCCCC",
+   "python_no_tautomer": "CCCCC"
+  },
+  {
+   "input": "c1ccccc1O",
+   "python": "Oc1ccccc1",
+   "python_no_tautomer": "Oc1ccccc1"
+  },
+  {
+   "input": "Nc3ccc2cc1ccccc1cc2c3",
+   "python": "Nc1ccc2cc3ccccc3cc2c1",
+   "python_no_tautomer": "Nc1ccc2cc3ccccc3cc2c1"
+  },
+  {
+   "input": "Cn1cnc2n(C)c(=O)[nH]c(=O)c12",
+   "python": "Cn1cnc2c1c(=O)[nH]c(=O)n2C",
+   "python_no_tautomer": "Cn1cnc2c1c(=O)[nH]c(=O)n2C"
+  },
+  {
+   "input": "c1ccc2cnccc2c1",
+   "python": "c1ccc2cnccc2c1",
+   "python_no_tautomer": "c1ccc2cnccc2c1"
+  },
+  {
+   "input": "COP(=S)(OC)SCC(=O)N(C(C)C)c1ccc(Cl)cc1",
+   "python": "COP(=S)(OC)SCC(=O)N(c1ccc(Cl)cc1)C(C)C",
+   "python_no_tautomer": "COP(=S)(OC)SCC(=O)N(c1ccc(Cl)cc1)C(C)C"
+  },
+  {
+   "input": "CCCCCCc1ccccc1",
+   "python": "CCCCCCc1ccccc1",
+   "python_no_tautomer": "CCCCCCc1ccccc1"
+  },
+  {
+   "input": "Clc1ccccc1c2ccccc2",
+   "python": "Clc1ccccc1-c1ccccc1",
+   "python_no_tautomer": "Clc1ccccc1-c1ccccc1"
+  },
+  {
+   "input": "CCCC(=C)C",
+   "python": "C=C(C)CCC",
+   "python_no_tautomer": "C=C(C)CCC"
+  },
+  {
+   "input": "CC(C)C(C)C(C)C",
+   "python": "CC(C)C(C)C(C)C",
+   "python_no_tautomer": "CC(C)C(C)C(C)C"
+  },
+  {
+   "input": "Clc1cc(Cl)c(Cl)c(Cl)c1Cl",
+   "python": "Clc1cc(Cl)c(Cl)c(Cl)c1Cl",
+   "python_no_tautomer": "Clc1cc(Cl)c(Cl)c(Cl)c1Cl"
+  },
+  {
+   "input": "Oc1cccc(c1)N(=O)=O",
+   "python": "O=[N+]([O-])c1cccc(O)c1",
+   "python_no_tautomer": "O=[N+]([O-])c1cccc(O)c1"
+  },
+  {
+   "input": "CCCCCCCCC=C",
+   "python": "C=CCCCCCCCC",
+   "python_no_tautomer": "C=CCCCCCCCC"
+  },
+  {
+   "input": "CC(=O)OCC(COC(=O)C)OC(=O)C",
+   "python": "CC(=O)OCC(COC(C)=O)OC(C)=O",
+   "python_no_tautomer": "CC(=O)OCC(COC(C)=O)OC(C)=O"
+  },
+  {
+   "input": "CCCCc1c(C)nc(nc1O)N(C)C",
+   "python": "CCCCc1c(C)[nH]c(N(C)C)nc1=O",
+   "python_no_tautomer": "CCCCc1c(C)nc(N(C)C)nc1O"
+  },
+  {
+   "input": "CC1(C)C(C=C(Cl)Cl)C1C(=O)OC(C#N)c2ccc(F)c(Oc3ccccc3)c2",
+   "python": "CC1(C)C(C=C(Cl)Cl)C1C(=O)OC(C#N)c1ccc(F)c(Oc2ccccc2)c1",
+   "python_no_tautomer": "CC1(C)C(C=C(Cl)Cl)C1C(=O)OC(C#N)c1ccc(F)c(Oc2ccccc2)c1"
+  },
+  {
+   "input": "c1ccncc1",
+   "python": "c1ccncc1",
+   "python_no_tautomer": "c1ccncc1"
+  },
+  {
+   "input": "CCCCCCCBr",
+   "python": "CCCCCCCBr",
+   "python_no_tautomer": "CCCCCCCBr"
+  },
+  {
+   "input": "Cc1ccncc1C",
+   "python": "Cc1ccncc1C",
+   "python_no_tautomer": "Cc1ccncc1C"
+  },
+  {
+   "input": "CC34CC(O)C1(F)C(CCC2=CC(=O)CCC12C)C3CCC4(O)C(=O)CO",
+   "python": "CC12CCC(=O)C=C1CCC1C3CCC(O)(C(=O)CO)C3(C)CC(O)C12F",
+   "python_no_tautomer": "CC12CCC(=O)C=C1CCC1C3CCC(O)(C(=O)CO)C3(C)CC(O)C12F"
+  },
+  {
+   "input": "CCSCc1ccccc1OC(=O)NC",
+   "python": "CCSCc1ccccc1OC(=O)NC",
+   "python_no_tautomer": "CCSCc1ccccc1OC(=O)NC"
+  },
+  {
+   "input": "CCOC(=O)CC(=O)OCC",
+   "python": "CCOC(=O)CC(=O)OCC",
+   "python_no_tautomer": "CCOC(=O)CC(=O)OCC"
+  },
+  {
+   "input": "CC1=CCC(CC1)C(C)=C",
+   "python": "C=C(C)C1CC=C(C)CC1",
+   "python_no_tautomer": "C=C(C)C1CC=C(C)CC1"
+  },
+  {
+   "input": "C1Cc2ccccc2C1",
+   "python": "c1ccc2c(c1)CCC2",
+   "python_no_tautomer": "c1ccc2c(c1)CCC2"
+  },
+  {
+   "input": "CC(C)(C)c1ccc(O)cc1",
+   "python": "CC(C)(C)c1ccc(O)cc1",
+   "python_no_tautomer": "CC(C)(C)c1ccc(O)cc1"
+  },
+  {
+   "input": "O=C2NC(=O)C1(CC1)C(=O)N2",
+   "python": "O=C1NC(=O)C2(CC2)C(=O)N1",
+   "python_no_tautomer": "O=C1NC(=O)C2(CC2)C(=O)N1"
+  },
+  {
+   "input": "Clc1cccc(I)c1",
+   "python": "Clc1cccc(I)c1",
+   "python_no_tautomer": "Clc1cccc(I)c1"
+  },
+  {
+   "input": "Brc1cccc2ccccc12",
+   "python": "Brc1cccc2ccccc12",
+   "python_no_tautomer": "Brc1cccc2ccccc12"
+  },
+  {
+   "input": "CC/C=C/C",
+   "python": "CC=CCC",
+   "python_no_tautomer": "CC=CCC"
+  },
+  {
+   "input": "Cc1cccc(C)n1",
+   "python": "Cc1cccc(C)n1",
+   "python_no_tautomer": "Cc1cccc(C)n1"
+  },
+  {
+   "input": "ClC=C(Cl)Cl",
+   "python": "ClC=C(Cl)Cl",
+   "python_no_tautomer": "ClC=C(Cl)Cl"
+  },
+  {
+   "input": "Nc1cccc2ccccc12",
+   "python": "Nc1cccc2ccccc12",
+   "python_no_tautomer": "Nc1cccc2ccccc12"
+  },
+  {
+   "input": "Cc1cccc(C)c1",
+   "python": "Cc1cccc(C)c1",
+   "python_no_tautomer": "Cc1cccc(C)c1"
+  },
+  {
+   "input": "Oc2ncc1nccnc1n2",
+   "python": "O=c1nc2nccnc2c[nH]1",
+   "python_no_tautomer": "Oc1ncc2nccnc2n1"
+  },
+  {
+   "input": "CO",
+   "python": "CO",
+   "python_no_tautomer": "CO"
+  },
+  {
+   "input": "CCC1(CCC(C)C)C(=O)NC(=O)NC1=O",
+   "python": "CCC1(CCC(C)C)C(=O)NC(=O)NC1=O",
+   "python_no_tautomer": "CCC1(CCC(C)C)C(=O)NC(=O)NC1=O"
+  },
+  {
+   "input": "CCC(=O)C",
+   "python": "CCC(C)=O",
+   "python_no_tautomer": "CCC(C)=O"
+  },
+  {
+   "input": "Fc1c[nH]c(=O)[nH]c1=O",
+   "python": "O=c1[nH]cc(F)c(=O)[nH]1",
+   "python_no_tautomer": "O=c1[nH]cc(F)c(=O)[nH]1"
+  },
+  {
+   "input": "Nc1ncnc2n(ccc12)C3OC(CO)C(O)C3O",
+   "python": "Nc1ncnc2c1ccn2C1OC(CO)C(O)C1O",
+   "python_no_tautomer": "Nc1ncnc2c1ccn2C1OC(CO)C(O)C1O"
+  },
+  {
+   "input": "Oc1cccc(O)c1",
+   "python": "Oc1cccc(O)c1",
+   "python_no_tautomer": "Oc1cccc(O)c1"
+  },
+  {
+   "input": "CCCCCCO",
+   "python": "CCCCCCO",
+   "python_no_tautomer": "CCCCCCO"
+  },
+  {
+   "input": "CCCCCCl",
+   "python": "CCCCCCl",
+   "python_no_tautomer": "CCCCCCl"
+  },
+  {
+   "input": "C=CC=C",
+   "python": "C=CC=C",
+   "python_no_tautomer": "C=CC=C"
+  },
+  {
+   "input": "CCCOC(=O)C",
+   "python": "CCCOC(C)=O",
+   "python_no_tautomer": "CCCOC(C)=O"
+  },
+  {
+   "input": "Oc2ccc1CCCCc1c2",
+   "python": "Oc1ccc2c(c1)CCCC2",
+   "python_no_tautomer": "Oc1ccc2c(c1)CCCC2"
+  },
+  {
+   "input": "NC(=O)CCl",
+   "python": "NC(=O)CCl",
+   "python_no_tautomer": "NC(=O)CCl"
+  },
+  {
+   "input": "COP(=S)(OC)Oc1cc(Cl)c(I)cc1Cl",
+   "python": "COP(=S)(OC)Oc1cc(Cl)c(I)cc1Cl",
+   "python_no_tautomer": "COP(=S)(OC)Oc1cc(Cl)c(I)cc1Cl"
+  },
+  {
+   "input": "Cc1ccc(Cl)cc1",
+   "python": "Cc1ccc(Cl)cc1",
+   "python_no_tautomer": "Cc1ccc(Cl)cc1"
+  },
+  {
+   "input": "CSc1nnc(c(=O)n1N)C(C)(C)C",
+   "python": "CSc1nnc(C(C)(C)C)c(=O)n1N",
+   "python_no_tautomer": "CSc1nnc(C(C)(C)C)c(=O)n1N"
+  },
+  {
+   "input": "Cc1ccc(OP(=O)(Oc2cccc(C)c2)Oc3ccccc3C)cc1",
+   "python": "Cc1ccc(OP(=O)(Oc2cccc(C)c2)Oc2ccccc2C)cc1",
+   "python_no_tautomer": "Cc1ccc(OP(=O)(Oc2cccc(C)c2)Oc2ccccc2C)cc1"
+  },
+  {
+   "input": "CCCCCC=O",
+   "python": "CCCCCC=O",
+   "python_no_tautomer": "CCCCCC=O"
+  },
+  {
+   "input": "CCCCOC(=O)c1ccc(N)cc1",
+   "python": "CCCCOC(=O)c1ccc(N)cc1",
+   "python_no_tautomer": "CCCCOC(=O)c1ccc(N)cc1"
+  },
+  {
+   "input": "O2c1cc(C)ccc1N(C)C(=O)c3cc(N)cnc23",
+   "python": "Cc1ccc2c(c1)Oc1ncc(N)cc1C(=O)N2C",
+   "python_no_tautomer": "Cc1ccc2c(c1)Oc1ncc(N)cc1C(=O)N2C"
+  },
+  {
+   "input": "CC(C)=CCC/C(C)=C\\CO",
+   "python": "CC(C)=CCCC(C)=CCO",
+   "python_no_tautomer": "CC(C)=CCCC(C)=CCO"
+  },
+  {
+   "input": "Clc1ccc(cc1)c2ccccc2Cl",
+   "python": "Clc1ccc(-c2ccccc2Cl)cc1",
+   "python_no_tautomer": "Clc1ccc(-c2ccccc2Cl)cc1"
+  },
+  {
+   "input": "O=C1N(COC(=O)CCCCCCC)C(=O)C(N1)(c2ccccc2)c3ccccc3",
+   "python": "CCCCCCCC(=O)OCN1C(=O)NC(c2ccccc2)(c2ccccc2)C1=O",
+   "python_no_tautomer": "CCCCCCCC(=O)OCN1C(=O)NC(c2ccccc2)(c2ccccc2)C1=O"
+  },
+  {
+   "input": "CCN(=O)=O",
+   "python": "CC[N+](=O)[O-]",
+   "python_no_tautomer": "CC[N+](=O)[O-]"
+  },
+  {
+   "input": "CCN(CC(C)=C)c1c(cc(cc1N(=O)=O)C(F)(F)F)N(=O)=O",
+   "python": "C=C(C)CN(CC)c1c([N+](=O)[O-])cc(C(F)(F)F)cc1[N+](=O)[O-]",
+   "python_no_tautomer": "C=C(C)CN(CC)c1c([N+](=O)[O-])cc(C(F)(F)F)cc1[N+](=O)[O-]"
+  },
+  {
+   "input": "Clc1ccc(Cl)c(Cl)c1Cl",
+   "python": "Clc1ccc(Cl)c(Cl)c1Cl",
+   "python_no_tautomer": "Clc1ccc(Cl)c(Cl)c1Cl"
+  },
+  {
+   "input": "CCCC(C)(COC(N)=O)COC(N)=O",
+   "python": "CCCC(C)(COC(N)=O)COC(N)=O",
+   "python_no_tautomer": "CCCC(C)(COC(N)=O)COC(N)=O"
+  },
+  {
+   "input": "CC(=O)C3CCC4C2CC=C1CC(O)CCC1(C)C2CCC34C",
+   "python": "CC(=O)C1CCC2C3CC=C4CC(O)CCC4(C)C3CCC12C",
+   "python_no_tautomer": "CC(=O)C1CCC2C3CC=C4CC(O)CCC4(C)C3CCC12C"
+  },
+  {
+   "input": "CI",
+   "python": "CI",
+   "python_no_tautomer": "CI"
+  },
+  {
+   "input": "CC1CC(C)C(=O)C(C1)C(O)CC2CC(=O)NC(=O)C2",
+   "python": "CC1CC(C)C(=O)C(C(O)CC2CC(=O)NC(=O)C2)C1",
+   "python_no_tautomer": "CC1CC(C)C(=O)C(C(O)CC2CC(=O)NC(=O)C2)C1"
+  },
+  {
+   "input": "O=C1N(COC(=O)CCCCCC)C(=O)C(N1)(c2ccccc2)c3ccccc3",
+   "python": "CCCCCCC(=O)OCN1C(=O)NC(c2ccccc2)(c2ccccc2)C1=O",
+   "python_no_tautomer": "CCCCCCC(=O)OCN1C(=O)NC(c2ccccc2)(c2ccccc2)C1=O"
+  },
+  {
+   "input": "CC1=CC(=O)CC(C)(C)C1",
+   "python": "CC1=CC(=O)CC(C)(C)C1",
+   "python_no_tautomer": "CC1=CC(=O)CC(C)(C)C1"
+  },
+  {
+   "input": "O=C1NC(=O)NC(=O)C1(CC)C(C)CC",
+   "python": "CCC(C)C1(CC)C(=O)NC(=O)NC1=O",
+   "python_no_tautomer": "CCC(C)C1(CC)C(=O)NC(=O)NC1=O"
+  },
+  {
+   "input": "CCCCC(=O)CCCC",
+   "python": "CCCCC(=O)CCCC",
+   "python_no_tautomer": "CCCCC(=O)CCCC"
+  },
+  {
+   "input": "CCC1(CCC(=O)NC1=O)c2ccccc2",
+   "python": "CCC1(c2ccccc2)CCC(=O)NC1=O",
+   "python_no_tautomer": "CCC1(c2ccccc2)CCC(=O)NC1=O"
+  },
+  {
+   "input": "CCC(C)CC",
+   "python": "CCC(C)CC",
+   "python_no_tautomer": "CCC(C)CC"
+  },
+  {
+   "input": "CCOc1ccc(cc1)C(C)(C)COCc3cccc(Oc2ccccc2)c3",
+   "python": "CCOc1ccc(C(C)(C)COCc2cccc(Oc3ccccc3)c2)cc1",
+   "python_no_tautomer": "CCOc1ccc(C(C)(C)COCc2cccc(Oc3ccccc3)c2)cc1"
+  },
+  {
+   "input": "Cc1ccccc1n3c(C)nc2ccccc2c3=O",
+   "python": "Cc1ccccc1-n1c(C)nc2ccccc2c1=O",
+   "python_no_tautomer": "Cc1ccccc1-n1c(C)nc2ccccc2c1=O"
+  },
+  {
+   "input": "ClCC#N",
+   "python": "N#CCCl",
+   "python_no_tautomer": "N#CCCl"
+  },
+  {
+   "input": "CCOP(=S)(CC)Oc1cc(Cl)c(Cl)cc1Cl",
+   "python": "CCOP(=S)(CC)Oc1cc(Cl)c(Cl)cc1Cl",
+   "python_no_tautomer": "CCOP(=S)(CC)Oc1cc(Cl)c(Cl)cc1Cl"
+  },
+  {
+   "input": "CC12CCC(=O)C=C1CCC3C2CCC4(C)C3CCC4(O)C#C",
+   "python": "C#CC1(O)CCC2C3CC=C4CC(=O)CCC4(C)C3CCC21C",
+   "python_no_tautomer": "C#CC1(O)CCC2C3CCC4=CC(=O)CCC4(C)C3CCC21C"
+  },
+  {
+   "input": "c1ccnnc1",
+   "python": "c1ccnnc1",
+   "python_no_tautomer": "c1ccnnc1"
+  },
+  {
+   "input": "Clc1cc(Cl)c(Cl)c(Cl)c1",
+   "python": "Clc1cc(Cl)c(Cl)c(Cl)c1",
+   "python_no_tautomer": "Clc1cc(Cl)c(Cl)c(Cl)c1"
+  },
+  {
+   "input": "C1C(O)CCC2(C)CC3CCC4(C)C5(C)CC6OCC(C)CC6OC5CC4C3C=C21",
+   "python": "CC1COC2CC3(C)C(CC4C5C=C6CC(O)CCC6(C)CC5CCC43C)OC2C1",
+   "python_no_tautomer": "CC1COC2CC3(C)C(CC4C5C=C6CC(O)CCC6(C)CC5CCC43C)OC2C1"
+  },
+  {
+   "input": "Nc1ccccc1O",
+   "python": "Nc1ccccc1O",
+   "python_no_tautomer": "Nc1ccccc1O"
+  },
+  {
+   "input": "CCCCCCCCC(=O)OCC",
+   "python": "CCCCCCCCC(=O)OCC",
+   "python_no_tautomer": "CCCCCCCCC(=O)OCC"
+  },
+  {
+   "input": "COCC(=O)N(C(C)C(=O)OC)c1c(C)cccc1C",
+   "python": "COCC(=O)N(c1c(C)cccc1C)C(C)C(=O)OC",
+   "python_no_tautomer": "COCC(=O)N(c1c(C)cccc1C)C(C)C(=O)OC"
+  },
+  {
+   "input": "CNC(=O)Oc1ccccc1OC(C)C",
+   "python": "CNC(=O)Oc1ccccc1OC(C)C",
+   "python_no_tautomer": "CNC(=O)Oc1ccccc1OC(C)C"
+  },
+  {
+   "input": "CCC(C)Cl",
+   "python": "CCC(C)Cl",
+   "python_no_tautomer": "CCC(C)Cl"
+  },
+  {
+   "input": "Oc1ccc2ccccc2c1",
+   "python": "Oc1ccc2ccccc2c1",
+   "python_no_tautomer": "Oc1ccc2ccccc2c1"
+  },
+  {
+   "input": "CC(C)Oc1cc(c(Cl)cc1Cl)n2nc(oc2=O)C(C)(C)C",
+   "python": "CC(C)Oc1cc(-n2nc(C(C)(C)C)oc2=O)c(Cl)cc1Cl",
+   "python_no_tautomer": "CC(C)Oc1cc(-n2nc(C(C)(C)C)oc2=O)c(Cl)cc1Cl"
+  },
+  {
+   "input": "CCCCC#C",
+   "python": "C#CCCCC",
+   "python_no_tautomer": "C#CCCCC"
+  },
+  {
+   "input": "CCCCCCCC#C",
+   "python": "C#CCCCCCCC",
+   "python_no_tautomer": "C#CCCCCCCC"
+  },
+  {
+   "input": "Cc1ccccc1Cl",
+   "python": "Cc1ccccc1Cl",
+   "python_no_tautomer": "Cc1ccccc1Cl"
+  },
+  {
+   "input": "CC(C)OC(C)C",
+   "python": "CC(C)OC(C)C",
+   "python_no_tautomer": "CC(C)OC(C)C"
+  }
+ ]
+}
