@@ -371,18 +371,36 @@ function computeFeatures(id, mols, wanted) {
 /**
  * The D-MPNN settings this app trains with.
  *
- * chemprop's own defaults are d_h 300 over 50 epochs. Measured here that is
- * 4.0 s per epoch per 500 molecules — about 7.5 minutes for one fit on
- * delaney, and the search cross-validates — so the width and the schedule are
- * cut. Everything structural is chemprop's: depth 3, bond messages, mean
- * aggregation, batch norm, the 300-wide head's shape, Adam under the Noam-like
- * schedule. Cost scales with the square of the width, so 128 is about a fifth
- * of 300 per epoch.
+ * chemprop's own defaults are d_h 300 over 50 epochs, which measured here is
+ * about 7.5 minutes for a single fit on delaney — and the search
+ * cross-validates. Everything structural is still chemprop's: depth 3, bond
+ * messages, mean aggregation, batch norm, Adam under the Noam-like schedule.
+ * What is cut is the size.
  *
- * This is a deliberate deviation and the only one. It costs accuracy on
- * larger datasets, which is visible in the benchmark table in ROADMAP.md.
+ * Width 64 with 45 epochs was chosen over 128 with 30 by measurement, not
+ * taste: on 900 delaney molecules with a fixed split, over six seeds, the two
+ * score 0.664 and 0.661 mean test MAE — indistinguishable — and the narrow
+ * one takes half the time. Cost scales with the square of the width, so
+ * halving it pays for the extra epochs with change to spare.
+ *
+ * Do not read single runs of this model. Between seed groups the *same*
+ * configuration swung from 0.637 to 0.686, which is wider than any difference
+ * between the configurations tried. Several promising-looking wins during the
+ * sweep were that noise.
+ *
+ * Batch size stays at 64. At 32 the mean MAE fell apart (0.80), because the
+ * batch is sharded across gradient workers and a 4-molecule shard is not
+ * enough for batch normalisation.
  */
-const GNN_OPTS = { hidden: 128, ffnHidden: 128, depth: 3, epochs: 30, batchSize: 64, seed: 6 };
+const GNN_OPTS = {
+    hidden: 64,
+    ffnHidden: 64,
+    depth: 3,
+    epochs: 45,
+    batchSize: 64,
+    warmupEpochs: 1,
+    seed: 6,
+};
 
 /**
  * How many gradient workers to train the graph network across.

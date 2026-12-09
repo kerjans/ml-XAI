@@ -844,6 +844,52 @@ test that rejected was recorded as a pass, since the rejection arrives long
 after the call returns. Verified by writing a deliberately failing async test
 and watching it fail.
 
+### Sizing the graph network by measurement ✅ done
+
+The in-app D-MPNN was 128 wide over 30 epochs. It is now **64 wide over 45
+epochs with a one-epoch warmup**, which on the same data takes half the time
+for the same accuracy.
+
+Scored on 900 delaney molecules with a fixed train/test split, mean test MAE
+over matched seeds:
+
+| configuration | mean MAE | sd | time | |
+|---|---|---|---|---|
+| d_h 128, 30 epochs (was) | 0.661 | 0.031 | 12.6 s | |
+| **d_h 64, 45 epochs, warmup 1** | **0.664** | **0.017** | **6.3 s** | **2.0x** |
+| d_h 96, 30 epochs | 0.662 | 0.023 | 7.9 s | dominated |
+| d_h 64, 30 epochs | 0.678 | 0.021 | 4.1 s | 3.1x, slightly worse |
+| d_h 64, 30 epochs, batch 32 | 0.803 | 0.024 | 4.4 s | much worse |
+| d_h 128, depth 2 | 0.729 | — | 8.6 s | depth is not the lever |
+
+Cost scales with the square of the width, so halving it pays for the extra
+epochs with change to spare. In the pipeline, cross-validating the graph
+network on delaney went from **30.9 s to 15.8 s** — and from 90.7 s before the
+work across cores, so **5.7x** in total.
+
+**The main thing this exercise taught is not to trust a single run.** Between
+seed groups the *same* configuration swung from 0.637 to 0.686 — wider than
+any difference between the configurations tried. Several apparent wins along
+the way were that noise and nothing else:
+
+- "d_h 64 matches the baseline" (0.650 against 0.642) — one seed each; over
+  four matched seeds it is 0.678 against 0.647, genuinely worse.
+- "Doubling the learning rate improves accuracy" (0.616 against 0.642) — on
+  four seeds that configuration averages 0.695 with a spread of 0.192, the
+  least stable thing tried.
+- "A shorter warmup helps" (0.651 against 0.664) — on three fresh seeds the
+  same configuration gives 0.678. It is kept because it does no harm, not
+  because it was shown to help.
+
+Everything in the table above is a mean over at least three seeds, and the two
+configurations that matter were run on six matched seeds.
+
+Two negative results worth keeping. **Depth is not a lever**: cutting the
+message passing from 3 to 2 hops costs more accuracy (0.729) than halving the
+width does, for less time. And **batch 32 collapses** (0.803), because the
+batch is sharded across gradient workers and a 4-molecule shard is too small
+for batch normalisation — the same shard-size effect that was invisible at 8.
+
 ### Phase 7 — Parity harness ✅ done
 
 The fidelity claims above were each checkable before this, but only one page at a time, in five
