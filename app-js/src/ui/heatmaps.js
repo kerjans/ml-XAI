@@ -17,7 +17,6 @@
  */
 
 import { rdkit } from "../chem/rdkit.js";
-import { mockBanner } from "./shell.js";
 
 /* global d3 */
 
@@ -57,15 +56,6 @@ export function renderHeatmaps() {
     title.className = "panel-title";
     title.textContent = `Atom contributions — ${entries.length} molecule(s)`;
     host.appendChild(title);
-
-    if (currentResult.mock) {
-        host.appendChild(
-            mockBanner(
-                "Molecules and atom counts are real; the attribution values are not. " +
-                    "The mutation-based attributor lands in phase 4."
-            )
-        );
-    }
 
     const vmax = computeVmax(entries, currentResult.taskType);
 
@@ -134,16 +124,49 @@ function computeVmax(entries, taskType) {
 }
 
 /**
- * Map an attribution to a colour through a two-slope diverging scale.
- * @param {number} value
- * @param {number} vmax
+ * Per-atom colours for one molecule.
+ *
+ * Port of GetSimilarityMapFromWeightsWithScale, including the part that is
+ * easy to mistake for a flourish and is not. Within a molecule the colour
+ * spans that molecule's own range, which is what RDKit's similarity maps do;
+ * on its own that would make a molecule with tiny attributions look exactly as
+ * vivid as one with large ones, and the gallery would be unreadable across
+ * molecules. So each endpoint colour is first faded toward white in proportion
+ * to how far this molecule reaches relative to the dataset-wide scale:
+ *
+ *     scale = clamp(this_extreme / overall_extreme, 0, 1)
+ *     colour = colour * scale + white * (1 - scale)
+ *
+ * A molecule whose attributions are all small comes out pale, a molecule that
+ * reaches the dataset extreme comes out saturated, and the two are comparable
+ * side by side. WISP's own source cites rdkit#7937 for this.
+ *
+ * @param {number[]} attributions
+ * @param {number} vmax dataset-wide scale
+ * @returns {string[]} one CSS colour per atom
  */
-function colorFor(value, vmax) {
-    const clipped = Math.max(-vmax, Math.min(vmax, value || 0));
-    const t = vmax === 0 ? 0.5 : (clipped + vmax) / (2 * vmax);
-    return t < 0.5
-        ? d3.interpolateRgb(NEG, "#ffffff")(t * 2)
-        : d3.interpolateRgb("#ffffff", POS)((t - 0.5) * 2);
+function moleculeColors(attributions, vmax) {
+    const vmin = -vmax;
+    const clipped = attributions.map((v) => Math.max(vmin, Math.min(vmax, v || 0)));
+    if (!clipped.length) return [];
+
+    const thisMax = Math.max(...clipped);
+    const thisMin = Math.min(...clipped);
+    const clamp01 = (x) => Math.max(0, Math.min(1, x));
+
+    const scaleMin = vmin === 0 ? 0 : clamp01(thisMin / vmin);
+    const scaleMax = vmax === 0 ? 0 : clamp01(thisMax / vmax);
+
+    const negColor = d3.interpolateRgb("#ffffff", NEG)(scaleMin);
+    const posColor = d3.interpolateRgb("#ffffff", POS)(scaleMax);
+
+    const maxAbs = Math.max(Math.abs(thisMin), Math.abs(thisMax)) || 1;
+    return clipped.map((value) => {
+        const t = value / maxAbs;
+        return t < 0
+            ? d3.interpolateRgb(negColor, "#ffffff")(1 + t)
+            : d3.interpolateRgb("#ffffff", posColor)(t);
+    });
 }
 
 /**
@@ -187,14 +210,19 @@ function renderMolecule(entry, vmax) {
         mol = RDKit.get_mol(entry.smiles);
         if (!mol || !mol.is_valid()) return null;
 
+        // plotting_helper.generate_heatmap bails on anything smaller, because
+        // RDKit's similarity map needs at least a bond to draw against.
+        if (mol.get_num_atoms() < 2) return null;
+
         const n = Math.min(entry.attributions.length, mol.get_num_atoms());
+        const palette = moleculeColors(entry.attributions.slice(0, n), vmax);
         /** @type {number[]} */
         const atoms = [];
         /** @type {Record<string, number[]>} */
         const colors = {};
         for (let i = 0; i < n; i++) {
             atoms.push(i);
-            const rgb = d3.color(colorFor(entry.attributions[i], vmax));
+            const rgb = d3.color(palette[i]);
             colors[i] = rgb ? [rgb.r / 255, rgb.g / 255, rgb.b / 255] : [1, 1, 1];
         }
 

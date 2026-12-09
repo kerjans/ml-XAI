@@ -408,15 +408,42 @@ exact-threshold splits instead of binned ones, a different hyperparameter search
 sklearn's larger default ensemble. Anyone wanting to close it further should start there, not
 with the 21 descriptors still missing (BCUT2D, `Ipc`, `AvgIpc`, `qed`, `SPS`, `FpDensity*`).
 
-### Phase 4 — Attributions and heatmaps
-The mutation-based atom attributor via the verified molblock rewrite: 12 organic symbols,
-skip invalid mutations, batch-predict originals plus mutants, `mean(y_org − y_mut)` per atom,
-global-σ normalization, chunked across workers with progress reporting. Then heatmap rendering:
-the `#10384f` → white → `#9C0D38` diverging scale, the 70th-percentile `vmax` for regression and
-fixed `0.7` for classification, clipping, **and the per-molecule endpoint rescaling that keeps
-one shared colour frame across the dataset** (the deliberate workaround for rdkit#7937 — this is
-easy to drop by accident and it is the reason the gallery is comparable at all). Plus the
-colourbar legend, the `<2` atom skip, and the paginated gallery.
+### Phase 4 — Attributions and heatmaps ✅ done
+
+`app-js/src/shared/attribution.js` ports `atom_attributor_vec.py`: 12 organic symbols, invalid
+mutations skipped, originals and mutants predicted in one batch, `mean(y_org − y_mut)` per atom,
+and the global-σ normalization that keeps one colour scale comparable across the dataset.
+
+**Verified element by element against Python** (`app-js/tests/attribution-parity.html`). The
+check uses the carbon-counting model from WISP's own `test_atom_attributor.py`, which makes the
+attributions model-independent and therefore directly comparable:
+
+| molecule | JavaScript | Python |
+|---|---|---|
+| `CCOCC` | `[1, 1, -0.1429, 1, 1]` | identical |
+| `c1ccccc1O` | `[1, 1, 1, 1, 1, 1, -0.0909]` | identical |
+| `CC(=O)N` | `[1, 1, -0.1429, -0.0909]` | identical |
+
+The fractions are the tell: −1/7 and −1/11 mean the same mutants survived sanitization and the
+same counts went into each mean, so the enumeration matches rather than merely approximating.
+
+The heatmap renderer now includes **the per-molecule endpoint rescaling**, which is the part
+that looks decorative and is not. RDKit's similarity maps scale colour to each molecule's own
+range, which on its own would make a molecule with tiny attributions look exactly as vivid as
+one at the dataset extreme. So each endpoint is first faded toward white by
+`clamp(this_extreme / overall_extreme, 0, 1)`. WISP's source cites
+[rdkit#7937](https://github.com/rdkit/rdkit/issues/7937) for it, and dropping it would quietly
+make the gallery incomparable. Also ported: the 70th-percentile `vmax` for regression against a
+fixed `0.7` for classification, weight clipping, and the `< 2` atom skip.
+
+**Cost.** Attribution is by far the most expensive stage, as it is in Python: 1109 molecules
+with 14,731 heavy atoms means up to ~162,000 mutant predictions. Mutants are deduplicated before
+featurization, since the same local change recurs constantly across a dataset.
+
+One deliberate deferral: the roadmap called for spreading this across the worker pool, but the
+trained model lives in a single worker and serialising it to the others is its own piece of
+work. The stage is chunked and reports progress, so it is responsive; it is not yet parallel.
+That is the single biggest remaining performance lever in the port.
 
 ### Phase 5 — MMP engine ✅ generation done
 

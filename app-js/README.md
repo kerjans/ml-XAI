@@ -123,6 +123,10 @@ make serve_js   # or: cd app-js && python3 -m http.server 8000
 - <http://localhost:8000/tests/mmp-parity.html> — **mmpdb parity**. Compares
   `mmpdb.js` against output from the real `mmpdb 2.1` CLI. Currently 163/163
   with no missing and no extra pairs. Results land on `window.__mmpParity`.
+- <http://localhost:8000/tests/attribution-parity.html> — **attribution
+  parity**. Checks the attributor against Python element by element, using a
+  model both sides can compute identically. Results land on
+  `window.__attrParity`.
 - <http://localhost:8000/tests/descriptor-parity.html> — **descriptor
   parity**. Checks all 178 implemented descriptors against Python's
   `Descriptors.descList`, value by value. Currently 178 exact of 196
@@ -178,6 +182,7 @@ src/
   shared/mmpdb.js       matched molecular pairs: all of mmpdb, in one file
   shared/descriptors.js RDKit's descList, ported
   shared/gasteiger.js   Gasteiger-Marsili partial charges
+  shared/attribution.js mutation-based atom attributions
   shared/descriptor_data.js  GENERATED tables; do not edit
   chem/rdkit.js         RDKit loader + depiction helper (main thread)
   state/db.js           IndexedDB wrapper, replaces the per-job working_dir

@@ -28,6 +28,7 @@ importScripts("../shared/gasteiger.js");
 importScripts("../shared/descriptors.js");
 importScripts("../shared/features.js");
 importScripts("../shared/mmpdb.js");
+importScripts("../shared/attribution.js");
 importScripts("../shared/ml.js");
 importScripts("../shared/trees.js");
 
@@ -475,7 +476,50 @@ function computeImportance(id, featureBlocks, trained, taskType) {
     }));
 }
 
-// --------------------------------------------------------------- mock run
+/**
+ * Predict for arbitrary SMILES with the trained model, batched.
+ *
+ * The attributor asks for tens of thousands of mutants at once, and a
+ * 2048-wide fingerprint matrix over all of them would be most of a gigabyte,
+ * so featurisation and prediction run in slices. Molecules that fail to
+ * featurise are simply absent from the result, which the attributor reads as
+ * "no usable mutant here".
+ *
+ * @param {any} trained output of trainModel
+ * @param {(n: number) => void} [onPredicted]
+ * @returns {(smilesList: string[]) => Map<string, number>}
+ */
+function makeSmilesPredictor(trained, onPredicted) {
+    const block = featureSet.blocks[trained.best.feature];
+    const BATCH = 1000;
+
+    return (smilesList) => {
+        /** @type {Map<string, number>} */
+        const out = new Map();
+
+        for (let start = 0; start < smilesList.length; start += BATCH) {
+            const slice = smilesList.slice(start, start + BATCH);
+            const rows = [];
+            const keep = [];
+
+            for (const smiles of slice) {
+                const row = block.compute(smiles);
+                if (row) {
+                    rows.push(row);
+                    keep.push(smiles);
+                }
+            }
+            if (!rows.length) continue;
+
+            const predictions = trained.model.predict(WISP.ml.fromRows(rows));
+            keep.forEach((smiles, i) => out.set(smiles, predictions[i]));
+            if (onPredicted) onPredicted(keep.length);
+        }
+        return out;
+    };
+}
+
+// --------------------------------------------------------------- pipeline
 
 async function runJob(id, payload) {
     const t0 = Date.now();
@@ -529,26 +573,48 @@ async function runJob(id, payload) {
         featureInfo[name] = { width: block.width, failed: block.failed.length };
     }
 
-    // ---- stage 3: atom attributions (MOCK values, real atom counts)
+    // ---- stage 3: atom attributions (REAL — src/shared/attribution.js)
     report(id, stages[2], 0.45);
     log(id, `Starting step: ${stages[2]}`);
     let heatmaps;
+
     if (spec.skipAtomAttributions) {
         log(id, "Skipping Atom Attributions");
         heatmaps = mols.map((m) => ({ id: m.id, smiles: m.smiles, attributions: new Array(m.atoms).fill(0) }));
     } else {
-        await sleep(300);
         const totalAtoms = mols.reduce((sum, m) => sum + m.atoms, 0);
         log(id, `${mols.length} molecules, ${totalAtoms} heavy atoms`);
-        log(id, `the real attributor will need ~${totalAtoms * 11} predictions here`);
-        heatmaps = mols.map((m) => {
-            const r = ing.mulberry32(ing.hashString(m.smiles));
-            return {
-                id: m.id,
-                smiles: m.smiles,
-                attributions: Array.from({ length: m.atoms }, () => (r() - 0.5) * 2),
-            };
+        log(id, `up to ~${totalAtoms * 11} mutant predictions`);
+
+        const attrStart = Date.now();
+        let predicted = 0;
+        const predictSmiles = makeSmilesPredictor(trained, (n) => {
+            predicted += n;
         });
+
+        const attributions = WISP.attribution.attributeMolecules(
+            mols.map((m) => ({ smiles: m.smiles, atoms: m.atoms })),
+            chem,
+            predictSmiles,
+            {
+                chunkSize: 128,
+                onProgress: (done, total) =>
+                    report(id, stages[2], 0.45 + 0.18 * (done / Math.max(1, total))),
+            }
+        );
+
+        const normalized = WISP.attribution.normalizeByGlobalStd(attributions);
+        log(
+            id,
+            `${predicted} prediction(s) over ${((Date.now() - attrStart) / 1000).toFixed(1)}s; ` +
+                `normalised by sigma = ${normalized.std.toFixed(4)}`
+        );
+
+        heatmaps = mols.map((m, i) => ({
+            id: m.id,
+            smiles: m.smiles,
+            attributions: Array.from(normalized.attributions[i]),
+        }));
     }
     log(id, ended(stages[2]));
 
@@ -616,7 +682,7 @@ async function runJob(id, payload) {
     };
 
     report(id, "done", 1);
-    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s (atom attributions still mock)`);
+    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s (WISP delta-analytics still mock)`);
 
     return {
         mock: true,

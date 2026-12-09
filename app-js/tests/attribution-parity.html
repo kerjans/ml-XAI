@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — attribution parity</title>
+    <style>
+        body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+               background: #10243f; color: #e6ecf7; margin: 0; padding: 24px;
+               font-size: 13px; line-height: 1.55; }
+        h1 { font-size: 18px; margin: 0 0 4px; }
+        .sub { opacity: .6; margin-bottom: 18px; max-width: 82ch; }
+        .summary { padding: 10px 14px; border-radius: 4px; font-weight: 700; margin: 8px 0; }
+        .pass { background: #10431f; color: #86f0a6; }
+        .fail { background: #4a1016; color: #ffb3bd; }
+        table { border-collapse: collapse; margin-top: 8px; width: 100%; }
+        th, td { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid #22395c; font-size: 12px; }
+        th { opacity: .6; font-weight: 400; }
+        .ok { color: #86f0a6; } .bad { color: #ffb3bd; }
+    </style>
+</head>
+
+<body>
+    <h1>Attribution parity against Python</h1>
+    <p class="sub">
+        Runs the mutation-based attributor against the same toy model WISP's own
+        <code>test_atom_attributor.py</code> uses — one that simply counts carbon atoms — so
+        the attributions are model-independent and can be compared with Python element by
+        element. The expected values come from running
+        <code>WISP.atom_attributor_vec.attribute_atoms</code> directly.
+        Results land on <code>window.__attrParity</code>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/d3.v7.min.js"></script>
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/molblock.js"></script>
+    <script src="../src/shared/attribution.js"></script>
+
+    <script>
+        /** Produced by WISP/atom_attributor_vec.py with a carbon-counting model. */
+        const EXPECTED = {
+            "CCOCC": [1.0, 1.0, -0.1429, 1.0, 1.0],
+            "c1ccccc1O": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -0.0909],
+            "CC(=O)N": [1.0, 1.0, -0.1429, -0.0909],
+        };
+
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            function withMol(input, fn) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(input);
+                    if (!mol || !mol.is_valid()) return null;
+                    return fn(mol);
+                } catch (e) {
+                    return null;
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            const chem = {
+                smilesToMolblock: (s) => withMol(s, (m) => m.get_molblock()),
+                molblockToSmiles: (mb) => withMol(mb, (m) => m.get_smiles()),
+            };
+
+            /** The same model: count carbon atoms. */
+            const countCarbons = (smilesList) => {
+                const map = new Map();
+                for (const smiles of smilesList) {
+                    const n = withMol(smiles, (m) => {
+                        const doc = JSON.parse(m.get_json());
+                        const mol = doc.molecules[0];
+                        const defaultZ = (doc.defaults && doc.defaults.atom && doc.defaults.atom.z) || 6;
+                        return mol.atoms.filter((a) => (a.z === undefined ? defaultZ : a.z) === 6).length;
+                    });
+                    if (n !== null) map.set(smiles, n);
+                }
+                return map;
+            };
+
+            const rows = [];
+            let allOk = true;
+
+            for (const [smiles, expected] of Object.entries(EXPECTED)) {
+                const atoms = withMol(smiles, (m) => m.get_num_atoms());
+                const got = WISP.attribution.attributeChunk(
+                    [{ smiles, atoms }], chem, countCarbons
+                )[0];
+
+                const values = Array.from(got);
+                const worst = values.reduce(
+                    (max, v, i) => Math.max(max, Math.abs(v - (expected[i] === undefined ? 0 : expected[i]))),
+                    0
+                );
+                const ok = values.length === expected.length && worst < 1e-3;
+                if (!ok) allOk = false;
+
+                rows.push({
+                    smiles,
+                    got: values.map((v) => +v.toFixed(4)),
+                    want: expected,
+                    sum: +values.reduce((a, b) => a + b, 0).toFixed(4),
+                    worst,
+                    ok,
+                });
+            }
+
+            window.__attrParity = { rows, allOk };
+
+            out.innerHTML = "";
+            const banner = document.createElement("div");
+            banner.className = "summary " + (allOk ? "pass" : "fail");
+            banner.textContent = allOk
+                ? `all ${rows.length} molecules match Python element by element`
+                : `${rows.filter((r) => !r.ok).length} of ${rows.length} molecules differ`;
+            out.appendChild(banner);
+
+            const table = document.createElement("table");
+            table.innerHTML =
+                "<tr><th>smiles</th><th>javascript</th><th>python</th><th>sum</th><th>worst</th></tr>";
+            for (const r of rows) {
+                const tr = document.createElement("tr");
+                for (const [i, v] of [r.smiles, JSON.stringify(r.got), JSON.stringify(r.want),
+                                      r.sum, r.worst.toExponential(1)].entries()) {
+                    const td = document.createElement("td");
+                    td.textContent = v;
+                    if (i === 4) td.className = r.ok ? "ok" : "bad";
+                    tr.appendChild(td);
+                }
+                table.appendChild(tr);
+            }
+            out.appendChild(table);
+        })().catch((err) => {
+            document.getElementById("out").textContent = "FAILED: " + err + "\n" + (err && err.stack);
+        });
+    </script>
+</body>
+
+</html>
