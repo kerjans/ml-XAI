@@ -84,9 +84,21 @@ body {
 }
 
 /*
- * The version, set into the wordmark so it reads "WISP v0.2". Warm amber
- * against the navy so it registers without competing with the name, and a
- * little lighter and smaller so the eye still lands on WISP first.
+ * The wordmark reads "WISP-WEB v0.2" in three steps of emphasis: WISP in
+ * white, -WEB in a vivid orange at the same size and weight so the two read
+ * as one name, and the version in a softer amber, smaller and raised, so it
+ * sits back as a badge. Two tones of one hue rather than two colours — the
+ * brighter one carries the name, the muted one labels it.
+ */
+.logo-web {
+    color: #ff9144;
+    letter-spacing: .1em;
+}
+
+/*
+ * The version, set into the wordmark. Warm amber against the navy so it
+ * registers without competing with the name, and a little lighter and
+ * smaller so the eye still lands on the name first.
  */
 .logo-version {
     color: #f0a858;
@@ -95,6 +107,10 @@ body {
     letter-spacing: .06em;
     margin-left: .35em;
     vertical-align: .55em;
+}
+
+.logo-min .logo-web {
+    letter-spacing: .2em;
 }
 
 .logo-min .logo-version {
