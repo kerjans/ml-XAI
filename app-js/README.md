@@ -244,6 +244,7 @@ src/
   shared/features.js    Morgan / RDK / MACCS / descriptor blocks
   shared/descriptors.js RDKit's descList, ported
   shared/descriptor_data.js  GENERATED tables; do not edit
+  shared/descriptor_docs.js  GENERATED descriptions; do not edit
   shared/gasteiger.js   Gasteiger-Marsili partial charges
   shared/mmpdb.js       matched molecular pairs: all of mmpdb, in one file
   shared/ml.js          matrices, splits, metrics, search, importance
@@ -263,6 +264,7 @@ src/
   ui/panels.js          Models, Evaluation, Feature Importance, WISP
   ui/mmp.js             MMP ridgeline; rules drawn as molecules
   ui/contour.js         contour-map rendering of attributions
+  ui/hovercard.js       the shared hover card, used by four panels
   ui/heatmaps.js        atom contribution gallery (ball / contour renderers)
 ```
 

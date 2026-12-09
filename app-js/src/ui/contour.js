@@ -319,32 +319,61 @@ function injectContours(svg, field, vmax, width, height) {
     parts.push("</g>");
     const layer = parts.join("");
 
-    return insertAfterBackground(svg, layer);
+    return composeLayers(svg, layer);
 }
 
 /**
- * Put `layer` just after the opaque background rectangle.
+ * Rebuild the drawing as three explicit layers:
  *
- * It has to go after: the rectangle is painted white with opacity 1, so
- * anything before it is simply covered. RDKit writes it as
+ *   1. the opaque white background RDKit already draws
+ *   2. the contour field
+ *   3. the molecule — bonds and atom labels — on top
+ *
+ * Order alone is not quite enough. Over a saturated band the thin black bonds
+ * and the coloured heteroatom labels lose contrast, so the molecule is drawn
+ * twice: once as a slightly fattened white silhouette, then normally on top.
+ * The halo is what keeps the structure readable no matter how dark the field
+ * underneath gets.
+ */
+function composeLayers(svg, contourLayer) {
+    const split = afterBackground(svg);
+    if (split < 0) return svg;
+
+    const closing = svg.lastIndexOf("</svg>");
+    if (closing < 0 || closing <= split) return svg;
+
+    const head = svg.slice(0, split);
+    const molecule = svg.slice(split, closing);
+    const tail = svg.slice(closing);
+
+    // Strip per-element styling so the group's own white stroke and fill win;
+    // otherwise each path's `stroke:#000000` would override them.
+    const halo =
+        `<g class="mol-halo" fill="#ffffff" stroke="#ffffff" stroke-width="3.6" ` +
+        `stroke-linejoin="round" stroke-linecap="round" opacity="0.85">` +
+        molecule.replace(/\s(?:style|fill|stroke|stroke-width)='[^']*'/g, "") +
+        `</g>`;
+
+    return head + contourLayer + halo + `<g class="mol-top">` + molecule + `</g>` + tail;
+}
+
+/**
+ * Index just past RDKit's opaque background rectangle.
+ *
+ * Anything drawn before it is simply covered. RDKit writes it as
  * `<rect ...> </rect>` rather than self-closing, which an earlier version of
  * this missed — the contours were in the DOM, in the right place, and
  * invisible.
  */
-function insertAfterBackground(svg, layer) {
+function afterBackground(svg) {
     const rectStart = svg.indexOf("<rect");
     if (rectStart >= 0) {
         const paired = svg.indexOf("</rect>", rectStart);
-        if (paired >= 0) {
-            const close = paired + "</rect>".length;
-            return svg.slice(0, close) + layer + svg.slice(close);
-        }
+        if (paired >= 0) return paired + "</rect>".length;
         const selfClose = svg.indexOf("/>", rectStart);
-        if (selfClose >= 0) {
-            const close = selfClose + 2;
-            return svg.slice(0, close) + layer + svg.slice(close);
-        }
+        if (selfClose >= 0) return selfClose + 2;
     }
-    const open = svg.indexOf(">", svg.indexOf("<svg")) + 1;
-    return svg.slice(0, open) + layer + svg.slice(open);
+    const open = svg.indexOf(">", svg.indexOf("<svg"));
+    return open >= 0 ? open + 1 : -1;
 }
+
