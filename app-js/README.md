@@ -25,12 +25,15 @@ Vendoring means redistributing, so each dependency's licence travels with it:
   Landrum, Paolo Tosco and other RDKit contributors
   ([text](vendor/RDKit_minimal.LICENSE.txt)).
 - **D3** — ISC, © 2010-2023 Mike Bostock ([text](vendor/d3.v7.LICENSE.txt)).
+- **InChI** — MIT, © 2024 InChI Project ([text](vendor/InChI.LICENSE.txt)).
+  Compiled into the RDKit WASM rather than shipped separately; the binary
+  reports version 1.07.3, which is after InChI's 2024 move from the
+  IUPAC/InChI-Trust licence to MIT.
 
-Both are permissive and both are satisfied by keeping those notices with the
-files. One open question is recorded in
-[vendor/VENDOR.md](vendor/VENDOR.md): the RDKit WASM has InChI compiled in, and
-InChI carries its own licence, so a public deployment may want an additional
-notice.
+All three are permissive, with no copyleft obligation, and all three are
+satisfied by keeping those notices alongside the files — which is what
+`vendor/*.LICENSE.txt` is for. The app can be deployed publicly, GitHub Pages
+included. See [vendor/VENDOR.md](vendor/VENDOR.md) for how each was verified.
 
 Note that this repository itself has no `LICENSE` file, which is a separate
 question from the vendored dependencies.

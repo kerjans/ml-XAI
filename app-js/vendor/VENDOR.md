@@ -46,22 +46,32 @@ source. Checking the binary for the libraries RDKit can link against:
 
 | Component | Present | Notes |
 |---|---|---|
-| InChI | yes | `get_inchi` / `get_inchikey_for_inchi` are exposed; the binary contains InChI strings |
+| InChI | yes | v1.07.3, MIT; `get_inchi` / `get_inchikey_for_inchi` are exposed |
 | coordgen | yes | Schrödinger's coordinate generator, BSD-3-Clause |
 | maeparser | no | |
 | Avalon tools | no | |
 | freesasa | no | |
 
-The upstream npm package ships a single `LICENSE` file, covering RDKit itself.
-The InChI library is distributed under the IUPAC/InChI-Trust licence rather
-than BSD, and its exact terms vary by InChI version. **If this app is
-distributed publicly, confirm whether an additional InChI notice is required**
-and, if so, add it here. That question is about the upstream build, not about
-anything this repository does to it — we redistribute the file unmodified.
+The upstream npm package ships a single `LICENSE` file, covering RDKit itself
+(BSD-3-Clause). InChI is a separate work with its own terms, so it is covered
+separately in `InChI.LICENSE.txt`.
 
-A practical alternative, if the notice question is unwelcome: RDKit's MinimalLib
-can be built without InChI support, at the cost of `get_inchi`. The app does not
-use InChI.
+**Resolved.** An earlier note here flagged InChI as an open licensing question,
+on the grounds that it was historically distributed under the IUPAC/InChI-Trust
+licence rather than BSD. That is no longer the case. InChI moved to the MIT
+licence at version 1.07 (2024), and the version compiled into this binary is
+**1.07.3**, read out of the WASM itself:
+
+```bash
+strings RDKit_minimal.wasm | grep "InChI version"
+# InChI version 1, Software 1.07.3 (API Library)
+```
+
+So every component here is permissive — BSD-3-Clause for RDKit and coordgen,
+ISC for D3, MIT for InChI — and the app can be distributed publicly, GitHub
+Pages included, with no copyleft obligation. MIT and BSD both require their
+notices to travel with the binary, which is what the `*.LICENSE.txt` files in
+this directory are for.
 
 ## How they are loaded
 
