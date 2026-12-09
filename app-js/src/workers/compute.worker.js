@@ -710,15 +710,26 @@ function computeImportance(id, featureBlocks, trained, taskType) {
     interp.fit(Xtrain, ytrain);
 
     const t0 = Date.now();
-    // Match sklearn's permutation_importance default: accuracy for classifiers,
-    // R2 for regressors.
+    // Score classification importance with negative Brier score on the
+    // predicted positive-class probabilities rather than hard-thresholded
+    // accuracy: a 60-tree forest evaluated on training data rarely flips across
+    // 0.5 from permuting one correlated descriptor, which collapses accuracy
+    // importance to 0.0000 for every feature.
+    const posClass = interp.classes ? interp.classes[1] : 1;
     const importanceOpts =
         taskType === "classification"
             ? {
                   repeats: 10,
                   seed: 0,
-                  score: (yTrue, yPred) =>
-                      ml.classificationMetrics(yTrue, interp.classesFromProba(yPred)).accuracy,
+                  score: (yTrue, yPred) => {
+                      let sq = 0;
+                      for (let i = 0; i < yTrue.length; i++) {
+                          const target = yTrue[i] === posClass ? 1 : 0;
+                          const d = target - yPred[i];
+                          sq += d * d;
+                      }
+                      return yTrue.length ? -sq / yTrue.length : 0;
+                  },
               }
             : { repeats: 10, seed: 0 };
     const importance = ml.permutationImportance(interp, Xtrain, ytrain, importanceOpts);
