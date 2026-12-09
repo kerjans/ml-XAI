@@ -53,9 +53,9 @@ cd app-js && python3 serve.py
 
 Deployment is a plain file copy — there is no build artifact to produce.
 
-## Current state: phases 0–2 complete
+## Current state: phases 0–6 complete — nothing is mocked
 
-**Real** (not mocked):
+Every stage of the pipeline now computes a real result:
 
 - The app shell: collapsible sidebar, eight tabs, log/error modal.
 - Drag-and-drop or click upload of **CSV, TSV, semicolon-CSV and SDF**.
@@ -99,10 +99,18 @@ Deployment is a plain file copy — there is no build artifact to produce.
 - Jobs persisted in IndexedDB: dated ids, status, captured stdout/stderr,
   progress, and re-openable results.
 
-**Mock**: model training, attribution values, MMP generation and the WISP
-analytics. Those stages run over the real, standardized molecules and their
-real atom counts, then fabricate the numbers. Every panel showing fabricated
-output says so in a yellow banner. Phases 3–6 replace them one at a time.
+- **Δ-attribution analytics** (`src/shared/wisp.js`): the question the tool
+  exists to answer. For every matched pair it sums the attributions over the
+  whole molecule, over the atoms that differ, and over the atoms the two
+  share, then correlates each against the change the model predicts and
+  against the measured change. **45/45 exact parity** with the Python
+  functions, per-pair deltas and histogram bins included. On delaney the
+  variable part reaches r² 0.75 on the training pairs and 0.89 on the test
+  pairs, with sign accuracy above 83% on both — though single-atom pairs
+  flatter that figure, for a reason the roadmap's phase 6 section explains.
+
+Nothing is mocked any more. The banner machinery that marked fabricated
+output has been removed along with the last of it.
 
 ## Tests
 

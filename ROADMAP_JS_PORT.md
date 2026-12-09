@@ -170,10 +170,11 @@ Verified in a browser end to end on `examples/delaney-processed.csv` (1128 rows)
   in a plain depiction. Per-atom colouring needs no custom WASM build, which further supports
   the decision in §5.1.
 
-The pipeline itself is a **mock**: `runJob` walks the real stage list and reads the real
-molecules and atom counts, then fabricates the numbers. Every panel showing fabricated output
-carries a banner saying so, so no mock value can be mistaken for a result. Phases 2–6 replace
-the stage bodies one at a time.
+At this point the pipeline was still a **mock**: `runJob` walked the real stage list and read
+the real molecules and atom counts, then fabricated the numbers. Every panel showing
+fabricated output carried a banner saying so, so no mock value could be mistaken for a result.
+Phases 2–6 replaced the stage bodies one at a time; **as of phase 6 nothing is mocked** and the
+banner machinery is gone.
 
 ### Phase 1 — Data in ✅ done
 
@@ -233,8 +234,8 @@ testable without WebAssembly:
   are skipped as measured no-ops (§7.1); canonical tautomerization is not implemented.
 - **`features.js`** — all four blocks: Morgan 2048/r2, RDK `maxPath=7`, MACCS 167, descriptors.
 
-Stages 1 and 2a of the worker are now real; model training, attributions, MMPs and analytics
-remain mock.
+Stages 1 and 2a of the worker became real here; model training, attributions, MMPs and
+analytics were still mock at this point.
 
 **Parity against Python** (`app-js/tests/parity.html`, first 200 molecules of
 `examples/delaney-processed.csv`):
@@ -525,13 +526,52 @@ preferring the match with **exactly one bond to the rest of the molecule**. Wher
 match and reports `ambiguous`, so a pathological pair degrades instead of killing the run.
 That is the input Phase 6's Δ-attribution analytics needs.
 
-### Phase 6 — WISP analytics
-All Δ-quantities and r² values, sign-agreement accuracy, the both-in-train / both-in-test pair
-split, and the charts: Δpred-vs-Δattribution (whole and variable), Δreference-vs-Δattribution,
-constant-part histograms with σ in the legend, and the two headline WISP panels. The MMP
-ridgeline chart ports essentially unchanged from `ui.js` — **note its `target_diff` is
-`target_2 − target_1`, the opposite sign to `delta_target` elsewhere**; unify or label it.
-Guard empty and zero-variance groups (§6.3).
+### Phase 6 — WISP analytics ✅ done
+
+The question the whole tool exists to answer, and the last mocked output. `src/shared/wisp.js`
+holds it, deliberately free of chemistry: atom index lists arrive already resolved, so the
+module is pure arithmetic and can be tested on its own.
+
+Three Δ quantities per pair, each molecule 1 minus molecule 2 — **whole** (every atom),
+**fragment** (the atoms that differ) and **constant** (the atoms they share) — then r² against
+Δprediction and Δreference, sign-agreement accuracy, and the both-in-train / both-in-test
+split. Python reports a squared *correlation*, not a coefficient of determination: it cannot go
+negative and does not care about scale, only that the two move together. The port keeps that,
+including `np.corrcoef`'s NaN on a zero-variance group and `np.std`'s `ddof=0`.
+
+Pairs that straddle the split belong to neither set in Python. The port counts them and says
+so (`nMixed`) rather than letting 282 of 944 pairs vanish silently.
+
+**Parity: 45/45 exact** against the real Python functions (`tests/wisp-parity.html`), covering
+every aggregate, every per-pair Δ, and the constant histogram bin for bin.
+
+On delaney (944 pairs; 624 both-train, 38 both-test, 282 straddling):
+
+| | training | test |
+|---|---|---|
+| r² Δpred vs Δattr (whole) | 0.62 | 0.82 |
+| r² Δpred vs Δattr (variable) | 0.75 | 0.89 |
+| sign accuracy (whole) | 75.6% | 71.1% |
+| sign accuracy (variable) | 83.0% | 84.2% |
+| r² Δreference vs Δattr | 0.55 | 0.73 |
+
+The variable part explains the change better than the whole molecule does, which is the result
+the method is supposed to produce: the atoms that differ are the ones doing the work.
+
+**One honest caveat about the variable-part correlation.** Its scatter has a tight straight
+line of 228 points running through the diffuse cloud. That is not a plotting artefact and not
+a port bug — it is the method measuring itself. Attribution mutates each atom through the
+organic element set and averages the prediction changes; when a pair differs by exactly one
+atom (`[*:1]C>>[*:1]O` and friends), that pair's own transformation is *one of the mutations
+being averaged*. The two axes are then partly the same arithmetic, and they agree almost
+exactly. Single-atom pairs therefore flatter the variable-part r². Python has the same
+property — it is inherent to mutation-based attribution on single-cut MMPs, not to this port —
+but the number should be read with it in mind.
+
+Still open from the original plan: the MMP ridgeline chart's `target_diff` is
+`target_2 − target_1`, the opposite sign to `delta_target` everywhere else. Both are correct
+against their own Python sources; the sign difference is labelled in the UI rather than
+unified, so neither diverges from Python.
 
 ### Phase 7 — Parity harness
 Golden fixtures generated by the Python env on the bundled datasets, plus a comparison runner

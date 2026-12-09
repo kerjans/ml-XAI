@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — delta-analytics parity</title>
+    <style>
+        body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+               background: #10243f; color: #e6ecf7; margin: 0; padding: 24px;
+               font-size: 13px; line-height: 1.55; }
+        h1 { font-size: 18px; margin: 0 0 4px; }
+        h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em;
+             opacity: .55; margin: 20px 0 6px; font-weight: 400; }
+        .sub { opacity: .6; margin-bottom: 18px; max-width: 80ch; }
+        .summary { padding: 10px 14px; border-radius: 4px; font-weight: 700; margin: 8px 0; }
+        .pass { background: #10431f; color: #86f0a6; }
+        .fail { background: #4a1016; color: #ffb3bd; }
+        table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+        th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid #22395c;
+                 font-size: 12px; }
+        th { opacity: .6; font-weight: 400; }
+        td.bad { color: #ffb3bd; }
+        td.num { text-align: right; }
+    </style>
+</head>
+
+<body>
+    <h1>Δ-attribution analytics parity</h1>
+    <p class="sub">
+        Checks <code>src/shared/wisp.js</code> against values produced by the real Python
+        functions in <code>WISP/plotting_helper.py</code>
+        (<code>get_r2_and_summed_data_attributions</code>,
+        <code>get_r2_and_summed_data_attributions_const</code>) and
+        <code>WISP.py</code> (<code>MMP_accuracy</code>), over the synthetic pairs built by
+        <code>fixtures/make_wisp_reference.py</code>. Synthetic input is deliberate: the
+        arithmetic is what is under test, and random pairs reach the awkward cases — NaN
+        attributions, ties at exactly zero, pairs straddling the train/test split — far more
+        reliably than real molecules would.
+        Results land on <code>window.__wispParity</code>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/wisp.js"></script>
+
+    <script>
+        (async function () {
+            const out = document.getElementById("out");
+            const TOL = 1e-9;
+
+            const ref = await (
+                await fetch("fixtures/wisp_reference.json?t=" + Date.now(), { cache: "no-store" })
+            ).json();
+
+            // Rebuild the inputs in the shape wisp.js expects. JSON has no NaN,
+            // so the fixture writes null where Python had one.
+            const attributions = new Map();
+            const predictions = new Map();
+            const targets = new Map();
+            const testIds = new Set();
+            const pairs = [];
+
+            for (const p of ref.pairs) {
+                attributions.set(p.id1, p.attributions1.map((v) => (v === null ? NaN : v)));
+                attributions.set(p.id2, p.attributions2.map((v) => (v === null ? NaN : v)));
+                predictions.set(p.id1, p.prediction1);
+                predictions.set(p.id2, p.prediction2);
+                targets.set(p.id1, p.target1);
+                targets.set(p.id2, p.target2);
+                if (p.set1 === "test") testIds.add(p.id1);
+                if (p.set2 === "test") testIds.add(p.id2);
+                pairs.push({
+                    id1: p.id1, id2: p.id2,
+                    variable1: p.variable1, constant1: p.constant1,
+                    variable2: p.variable2, constant2: p.constant2,
+                });
+            }
+
+            const got = WISP.wisp.analyse(pairs, { attributions, predictions, targets, testIds });
+
+            const checks = [];
+            function check(name, actual, expected, tol) {
+                const t = tol === undefined ? TOL : tol;
+                const bothNaN = Number.isNaN(actual) && Number.isNaN(expected);
+                const diff = Math.abs(actual - expected);
+                checks.push({
+                    name,
+                    actual,
+                    expected,
+                    diff: bothNaN ? 0 : diff,
+                    ok: bothNaN || diff <= t,
+                });
+            }
+
+            for (const set of ["training", "test", "all"]) {
+                const want = ref[set];
+                const have = got[set];
+                check(`${set} / pair count`, have.nPairs, want.nPairs, 0);
+                check(`${set} / r2 Δpred vs whole`, have.r2.predictionWhole, want.r2.predictionWhole);
+                check(`${set} / r2 Δpred vs fragment`, have.r2.predictionFragment, want.r2.predictionFragment);
+                check(`${set} / r2 Δpred vs constant`, have.r2.predictionConstant, want.r2.predictionConstant);
+                check(`${set} / r2 Δtarget vs whole`, have.r2.targetWhole, want.r2.targetWhole);
+                check(`${set} / sign accuracy whole`, have.accuracy.whole, want.accuracy.whole);
+                check(`${set} / sign accuracy fragment`, have.accuracy.fragment, want.accuracy.fragment);
+                check(`${set} / constant σ`, have.constant.std, want.constant.std);
+                check(`${set} / constant mean`, have.constant.mean, want.constant.mean);
+
+                // Bin-for-bin, against numpy's own histogram.
+                const wantHist = want.constant.histogram;
+                const haveHist = have.constant.histogram;
+                let binsOk = haveHist.counts.length === wantHist.counts.length;
+                let worstEdge = 0;
+                if (binsOk) {
+                    for (let i = 0; i < wantHist.counts.length; i++) {
+                        if (haveHist.counts[i] !== wantHist.counts[i]) binsOk = false;
+                    }
+                    for (let i = 0; i < wantHist.binEdges.length; i++) {
+                        worstEdge = Math.max(worstEdge, Math.abs(haveHist.binEdges[i] - wantHist.binEdges[i]));
+                    }
+                }
+                checks.push({
+                    name: `${set} / histogram counts (30 bins)`,
+                    actual: binsOk ? "match" : "differ",
+                    expected: "match",
+                    diff: 0,
+                    ok: binsOk,
+                });
+                check(`${set} / histogram edges`, worstEdge, 0, 1e-9);
+            }
+
+            // Every individual Δ, not just the aggregates: an aggregate can
+            // match while the rows behind it do not.
+            const rowsBySet = { training: [], test: [], all: got.rows };
+            for (const r of got.rows) {
+                if (r.set === "training") rowsBySet.training.push(r);
+                if (r.set === "test") rowsBySet.test.push(r);
+            }
+            for (const set of ["training", "test", "all"]) {
+                for (const [key, field] of [
+                    ["prediction", "deltaPrediction"],
+                    ["whole", "deltaWhole"],
+                    ["fragment", "deltaFragment"],
+                    ["constant", "deltaConstant"],
+                ]) {
+                    const want = ref[set].deltas[key];
+                    const have = rowsBySet[set].map((r) => r[field]);
+                    let worst = 0;
+                    let n = Math.min(want.length, have.length);
+                    for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(have[i] - want[i]));
+                    checks.push({
+                        name: `${set} / per-pair Δ${key} (${want.length} rows)`,
+                        actual: have.length === want.length ? worst : "length " + have.length,
+                        expected: have.length === want.length ? 0 : "length " + want.length,
+                        diff: worst,
+                        ok: have.length === want.length && worst <= 1e-9,
+                    });
+                }
+            }
+
+            const failed = checks.filter((c) => !c.ok);
+            const html = [];
+            html.push(
+                `<div class="summary ${failed.length ? "fail" : "pass"}">` +
+                `${checks.length - failed.length}/${checks.length} checks match Python` +
+                `</div>`
+            );
+            html.push("<h2>checks</h2><table><tr><th>check</th><th>js</th><th>python</th><th>|Δ|</th></tr>");
+            for (const c of checks) {
+                const f = (v) => (typeof v === "number" ? (Number.isNaN(v) ? "NaN" : v.toPrecision(10)) : v);
+                html.push(
+                    `<tr><td${c.ok ? "" : ' class="bad"'}>${c.name}</td>` +
+                    `<td class="num">${f(c.actual)}</td>` +
+                    `<td class="num">${f(c.expected)}</td>` +
+                    `<td class="num">${c.diff.toExponential(1)}</td></tr>`
+                );
+            }
+            html.push("</table>");
+            out.innerHTML = html.join("");
+
+            window.__wispParity = {
+                total: checks.length,
+                passed: checks.length - failed.length,
+                failed: failed.length,
+                failures: failed.map((c) => `${c.name}: js=${c.actual} py=${c.expected}`),
+            };
+        })().catch((err) => {
+            document.getElementById("out").innerHTML =
+                `<div class="summary fail">${err && err.message ? err.message : err}</div>`;
+            window.__wispParity = { error: String(err) };
+        });
+    </script>
+</body>
+
+</html>

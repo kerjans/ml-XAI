@@ -147,10 +147,8 @@ export function placeholder(panelId, message) {
 /** A highlighted note banner. */
 export function noteBanner(text) {
     const div = document.createElement("div");
-    div.className = "mock-note";
+    div.className = "note-banner";
     div.textContent = text;
     return div;
 }
 
-/** A banner marking fabricated output that must not be mistaken for a result. */
-export const mockBanner = noteBanner;

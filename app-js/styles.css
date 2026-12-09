@@ -292,7 +292,7 @@ button:active:not(.collapsible) {
     padding: 20px 0;
 }
 
-.mock-note {
+.note-banner {
     background: #fff5d6;
     border-left: 4px solid #d9a400;
     padding: 8px 10px;

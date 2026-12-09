@@ -5,14 +5,15 @@
  * This file owns no algorithms. It supplies RDKit-backed adapters to the
  * shared modules and sequences the pipeline stages.
  *
- * Status:
- *   REAL  ingest            src/shared/ingest.js
- *   REAL  standardization   src/shared/standardize.js  (subset — see its header)
- *   REAL  duplicate filter  src/shared/standardize.js
- *   REAL  featurization     src/shared/features.js
- *   MOCK  model training, attribution values, MMP generation, WISP analytics
- *
- * Mock output is flagged `mock: true` and every panel that shows it says so.
+ * Every stage is now real:
+ *   ingest            src/shared/ingest.js
+ *   standardization   src/shared/standardize.js  (subset — see its header)
+ *   duplicate filter  src/shared/standardize.js
+ *   featurization     src/shared/features.js, descriptors.js, gasteiger.js
+ *   models            src/shared/trees.js, ml.js
+ *   attributions      src/shared/attribution.js
+ *   MMPs              src/shared/mmpdb.js
+ *   delta analytics   src/shared/wisp.js
  */
 
 /* global d3, initRDKitModule, WISP */
@@ -31,6 +32,7 @@ importScripts("../shared/mmpdb.js");
 importScripts("../shared/attribution.js");
 importScripts("../shared/ml.js");
 importScripts("../shared/trees.js");
+importScripts("../shared/wisp.js");
 
 const WASM_URL = new URL("../../vendor/RDKit_minimal.wasm", self.location.href).href;
 const PREVIEW_ROWS = 12;
@@ -582,12 +584,111 @@ function attributeSlice(payload) {
     return attributions.map((row) => Array.from(row));
 }
 
+/**
+ * The WISP question: does the attribution explain what the model predicts?
+ *
+ * Resolves which atoms each pair actually differs in, then hands the pure
+ * arithmetic to src/shared/wisp.js. Everything chemical happens here; nothing
+ * chemical happens there.
+ *
+ * @param {number} id job id, for logging
+ * @param {any} ctx pairs, heatmaps, mols, trained, targetById, predictionById
+ */
+function runAnalytics(id, ctx) {
+    const empty = {
+        taskType: ctx.taskType,
+        nMolecules: ctx.mols.length,
+        nPairs: 0,
+        available: false,
+        reason: "",
+    };
+
+    if (!ctx.heatmaps.length) {
+        empty.reason = "atom attributions were skipped, so there is nothing to compare";
+        return empty;
+    }
+    if (!ctx.pairs.length) {
+        empty.reason = "no matched molecular pairs were found in this dataset";
+        return empty;
+    }
+
+    const attributions = new Map(ctx.heatmaps.map((h) => [h.id, h.attributions]));
+    const testIds = new Set(ctx.trained.split.test.map((row) => ctx.mols[row].id));
+
+    // Which atoms differ between the two molecules of each pair. This is the
+    // one genuinely chemical step: the constant SMILES is matched back onto
+    // both sides, and whatever it does not cover is the variable part.
+    let unresolved = 0;
+    const resolved = [];
+    for (const pair of ctx.pairs) {
+        const idx = WISP.mmpdb.resolvePairIndices(pair.smiles1, pair.smiles2, pair.constant, chem);
+        if (!idx.first.matched || !idx.second.matched) {
+            unresolved++;
+            continue;
+        }
+        resolved.push({
+            id1: pair.id1,
+            id2: pair.id2,
+            smiles1: pair.smiles1,
+            smiles2: pair.smiles2,
+            transformation: pair.transformation,
+            variable1: idx.first.variable,
+            constant1: idx.first.constant,
+            variable2: idx.second.variable,
+            constant2: idx.second.constant,
+        });
+    }
+    if (unresolved) {
+        log(id, `${unresolved} pair(s) had no usable constant match and were left out`, "err");
+    }
+
+    const analysis = WISP.wisp.analyse(resolved, {
+        attributions,
+        predictions: ctx.predictionById,
+        targets: ctx.targetById,
+        testIds,
+    });
+
+    const pct = (v) => (Number.isFinite(v) ? (v * 100).toFixed(1) + "%" : "n/a");
+    const num = (v) => (Number.isFinite(v) ? v.toFixed(3) : "n/a");
+    log(
+        id,
+        `training (${analysis.training.nPairs} pairs): ` +
+            `r2 whole ${num(analysis.training.r2.predictionWhole)}, ` +
+            `r2 fragment ${num(analysis.training.r2.predictionFragment)}, ` +
+            `sign accuracy ${pct(analysis.training.accuracy.whole)}`
+    );
+    log(
+        id,
+        `test (${analysis.test.nPairs} pairs): ` +
+            `r2 whole ${num(analysis.test.r2.predictionWhole)}, ` +
+            `r2 fragment ${num(analysis.test.r2.predictionFragment)}, ` +
+            `sign accuracy ${pct(analysis.test.accuracy.whole)}`
+    );
+
+    return {
+        taskType: ctx.taskType,
+        nMolecules: ctx.mols.length,
+        nPairs: analysis.rows.length,
+        nMixed: analysis.nMixed,
+        nUnresolved: unresolved,
+        available: true,
+        training: analysis.training,
+        test: analysis.test,
+        all: analysis.all,
+        // The per-pair deltas, for the scatter plots.
+        rows: analysis.rows,
+    };
+}
+
 // --------------------------------------------------------------- pipeline
 
 async function runJob(id, payload) {
     const t0 = Date.now();
     const ing = WISP.ingest;
     const { text, spec } = payload;
+    // Seeded from the request so capRows subsamples an oversized dataset the
+    // same way every time the same file is submitted.
     const rng = ing.mulberry32(ing.hashString(spec.smilesCol + spec.targetCol + text.length));
 
     const parsed = ing.parseDataset(text, ingestDeps);
@@ -738,34 +839,50 @@ async function runJob(id, payload) {
         .filter((row) => Number.isFinite(row.targetDiff));
     log(id, ended(stages[4]));
 
-    // ---- stage 6: predict on MMPs (MOCK)
+    // ---- stage 6: predict on MMPs and run the delta analytics (REAL)
     report(id, stages[5], 0.92);
     log(id, `Starting step: ${stages[5]}`);
-    await sleep(100);
+    const wispStart = Date.now();
+
+    // add_predictions: the model's own view of each member of a pair. These
+    // are dataset molecules, so one batched pass covers every pair.
+    const pairIds = new Set();
+    for (const p of pairs) {
+        pairIds.add(p.id1);
+        pairIds.add(p.id2);
+    }
+    const pairMols = mols.filter((m) => pairIds.has(m.id));
+    const predictSmilesForPairs = makeSmilesPredictor(trained, () => {});
+    const predictedBySmiles = predictSmilesForPairs(pairMols.map((m) => m.smiles));
+    const predictionById = new Map();
+    for (const m of pairMols) {
+        const value = predictedBySmiles.get(m.smiles);
+        if (value !== undefined) predictionById.set(m.id, value);
+    }
+    log(id, `${predictionById.size} prediction(s) over ${pairs.length} pair(s)`);
+
+    const wispSummary = runAnalytics(id, {
+        pairs,
+        heatmaps,
+        mols,
+        trained,
+        targetById,
+        predictionById,
+        taskType,
+    });
+    log(
+        id,
+        `delta analytics over ${wispSummary.nPairs} pair(s) ` +
+            `(${((Date.now() - wispStart) / 1000).toFixed(2)}s)`
+    );
     log(id, ended(stages[5]));
 
     const featureImportance = computeImportance(id, featureBlocks, trained, taskType);
 
-    const wispSummary = {
-        taskType,
-        nMolecules: mols.length,
-        nPairs: pairs.length,
-        accuracy: {
-            whole: { training: 0.5 + rng() * 0.4, test: 0.4 + rng() * 0.4 },
-            fragment: { training: 0.5 + rng() * 0.4, test: 0.4 + rng() * 0.4 },
-        },
-        r2: {
-            wholeTraining: rng() * 0.7,
-            fragmentTraining: rng() * 0.8,
-            wholeTest: rng() * 0.6,
-        },
-    };
-
     report(id, "done", 1);
-    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s (WISP delta-analytics still mock)`);
+    log(id, `WISP done in ${((Date.now() - t0) / 1000).toFixed(2)}s`);
 
     return {
-        mock: true,
         taskType,
         nMolecules: mols.length,
         standardization: built.standardization,

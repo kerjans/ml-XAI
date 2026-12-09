@@ -6,7 +6,7 @@
  * later phases.
  */
 
-import { mockBanner } from "./shell.js";
+import { noteBanner } from "./shell.js";
 
 /* global d3 */
 
@@ -283,52 +283,269 @@ export function renderImportance(result) {
 
 // -------------------------------------------------------------------- WISP
 
+/** The colour Python uses for the "Atom Attributions" method throughout. */
+const ATTR_COLOR = "#10384f";
+
+/** @param {number} v */
+const fmt = (v) => (Number.isFinite(v) ? v.toFixed(2) : "n/a");
+/** @param {number} v */
+const pct = (v) => (Number.isFinite(v) ? (v * 100).toFixed(1) + "%" : "n/a");
+
 /** @param {any} result */
 export function renderWisp(result) {
     const host = panel("panel-wisp");
     title(host, "WISP — can the model's explanations be trusted?");
-    if (result.mock) {
-        host.appendChild(
-            mockBanner(
-                "The pairs and the molecule counts are real; the r² and sign-accuracy numbers " +
-                    "are placeholders until the Δ-attribution analytics land in phase 6."
-            )
-        );
-    }
 
     const s = result.wispSummary;
     if (!s) {
         host.appendChild(document.createTextNode("No WISP summary."));
         return;
     }
+    if (!s.available) {
+        host.appendChild(noteBanner("No Δ-attribution analysis: " + s.reason + "."));
+        return;
+    }
+
+    const intro = document.createElement("p");
+    intro.style.fontSize = "13px";
+    intro.style.marginBottom = "14px";
+    intro.style.maxWidth = "70ch";
+    intro.textContent =
+        "Each matched pair differs by a single fragment. If the per-atom attributions are " +
+        "faithful, the change they imply should track the change the model actually predicts — " +
+        "and the atoms the two molecules share should explain none of it.";
+    host.appendChild(intro);
 
     const grid = document.createElement("div");
     grid.style.display = "flex";
     grid.style.flexWrap = "wrap";
     grid.style.gap = "16px";
+    grid.style.marginBottom = "20px";
     host.appendChild(grid);
 
     grid.appendChild(
-        statCard("How well can we explain predictions?", [
-            ["r² Δpred vs Δattr (variable part, training)", s.r2.fragmentTraining.toFixed(2)],
-            ["sign accuracy (variable, training)", s.accuracy.fragment.training.toFixed(2)],
-            ["sign accuracy (variable, test)", s.accuracy.fragment.test.toFixed(2)],
+        statCard(`Training set — ${s.training.nPairs} pairs`, [
+            ["r² Δpred vs Δattr (whole molecule)", fmt(s.training.r2.predictionWhole)],
+            ["r² Δpred vs Δattr (variable part)", fmt(s.training.r2.predictionFragment)],
+            ["sign accuracy (whole molecule)", pct(s.training.accuracy.whole)],
+            ["sign accuracy (variable part)", pct(s.training.accuracy.fragment)],
+            ["r² Δreference vs Δattr", fmt(s.training.r2.targetWhole)],
         ])
     );
     grid.appendChild(
-        statCard("How well can we explain reality?", [
-            ["r² Δreference vs Δattr (whole, test)", s.r2.wholeTest.toFixed(2)],
-            ["sign accuracy (whole, training)", s.accuracy.whole.training.toFixed(2)],
-            ["sign accuracy (whole, test)", s.accuracy.whole.test.toFixed(2)],
+        statCard(`Test set — ${s.test.nPairs} pairs`, [
+            ["r² Δpred vs Δattr (whole molecule)", fmt(s.test.r2.predictionWhole)],
+            ["r² Δpred vs Δattr (variable part)", fmt(s.test.r2.predictionFragment)],
+            ["sign accuracy (whole molecule)", pct(s.test.accuracy.whole)],
+            ["sign accuracy (variable part)", pct(s.test.accuracy.fragment)],
+            ["r² Δreference vs Δattr", fmt(s.test.r2.targetWhole)],
         ])
     );
     grid.appendChild(
         statCard("Dataset", [
             ["task type", s.taskType],
             ["molecules", String(s.nMolecules)],
-            ["matched pairs", String(s.nPairs)],
+            ["matched pairs analysed", String(s.nPairs)],
+            ["pairs across the split", String(s.nMixed)],
+            ["constant term σ (all pairs)", fmt(s.all.constant.std)],
         ])
     );
+
+    const rows = s.rows || [];
+    const charts = document.createElement("div");
+    charts.style.display = "flex";
+    charts.style.flexWrap = "wrap";
+    charts.style.gap = "20px";
+    host.appendChild(charts);
+
+    deltaScatter(charts, {
+        rows,
+        x: (r) => r.deltaPrediction,
+        y: (r) => r.deltaWhole,
+        xLabel: "ΔPredictions MMP",
+        yLabel: "ΔAttributions MMP (whole Mol)",
+        caption: `r² = ${fmt(s.all.r2.predictionWhole)} over all pairs`,
+    });
+    deltaScatter(charts, {
+        rows,
+        x: (r) => r.deltaPrediction,
+        y: (r) => r.deltaFragment,
+        xLabel: "ΔPredictions MMP",
+        yLabel: "ΔAttributions MMP (Variable)",
+        caption: `r² = ${fmt(s.all.r2.predictionFragment)} over all pairs`,
+    });
+    deltaScatter(charts, {
+        rows,
+        x: (r) => r.deltaTarget,
+        y: (r) => r.deltaWhole,
+        xLabel: "ΔReference MMP",
+        yLabel: "ΔAttributions MMP (whole Mol)",
+        caption: `r² = ${fmt(s.all.r2.targetWhole)} over all pairs`,
+    });
+    constantHistogram(charts, s.all.constant);
+}
+
+/**
+ * Δprediction against Δattribution, one dot per pair.
+ * Port of plot_MMP_correlations' scatter panels (no unity line, as Python
+ * passes include_line=False there).
+ */
+function deltaScatter(host, opts) {
+    const points = opts.rows
+        .map((r) => ({ x: opts.x(r), y: opts.y(r), set: r.set }))
+        .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+
+    const box = chartBox(host, opts.yLabel, opts.caption);
+    if (!points.length) {
+        box.appendChild(document.createTextNode("No pairs to plot."));
+        return;
+    }
+
+    const margin = { top: 8, right: 10, bottom: 44, left: 56 };
+    const w = 300;
+    const h = 240;
+
+    const svg = d3
+        .select(box)
+        .append("svg")
+        .attr("width", w + margin.left + margin.right)
+        .attr("height", h + margin.top + margin.bottom);
+
+    const x = d3.scaleLinear().domain(pad(d3.extent(points, (p) => p.x))).range([0, w]);
+    const y = d3.scaleLinear().domain(pad(d3.extent(points, (p) => p.y))).range([h, 0]);
+
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+    // Zero lines: the sign agreement the accuracy figure measures is exactly
+    // whether a dot sits in the same half as its partner axis.
+    for (const [x1, y1, x2, y2] of [
+        [x(0), 0, x(0), h],
+        [0, y(0), w, y(0)],
+    ]) {
+        if (!Number.isFinite(x1) || !Number.isFinite(y1)) continue;
+        g.append("line")
+            .attr("x1", x1)
+            .attr("y1", y1)
+            .attr("x2", x2)
+            .attr("y2", y2)
+            .attr("stroke", "#d7dde3")
+            .attr("stroke-width", 1);
+    }
+
+    g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(5));
+    g.append("g").call(d3.axisLeft(y).ticks(5));
+
+    g.selectAll("circle")
+        .data(points)
+        .join("circle")
+        .attr("cx", (p) => x(p.x))
+        .attr("cy", (p) => y(p.y))
+        .attr("r", 2.5)
+        .attr("fill", (p) => (p.set === "test" ? "#9C0D38" : ATTR_COLOR))
+        .attr("fill-opacity", 0.45);
+
+    svg.append("text")
+        .attr("x", margin.left + w / 2)
+        .attr("y", h + margin.top + 36)
+        .attr("text-anchor", "middle")
+        .attr("font-size", 12)
+        .text(opts.xLabel);
+}
+
+/**
+ * The spread of the constant term — the honesty check.
+ * Port of plot_const_histogram / plot_histogram_one_dataset.
+ */
+function constantHistogram(host, constant) {
+    const caption = `σ = ${fmt(constant.std)} — the shared atoms should explain nothing`;
+    const box = chartBox(host, "ΔAttributions MMP (Constant)", caption);
+
+    const counts = constant.histogram.counts || [];
+    const edges = constant.histogram.binEdges || [];
+    if (!counts.length) {
+        box.appendChild(document.createTextNode("No pairs to plot."));
+        return;
+    }
+
+    const margin = { top: 8, right: 10, bottom: 44, left: 56 };
+    const w = 300;
+    const h = 240;
+
+    const svg = d3
+        .select(box)
+        .append("svg")
+        .attr("width", w + margin.left + margin.right)
+        .attr("height", h + margin.top + margin.bottom);
+
+    const x = d3.scaleLinear().domain([edges[0], edges[edges.length - 1]]).range([0, w]);
+    const y = d3
+        .scaleLinear()
+        .domain([0, d3.max(counts) || 1])
+        .range([h, 0]);
+
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+    g.selectAll("rect")
+        .data(counts)
+        .join("rect")
+        .attr("x", (d, i) => x(edges[i]))
+        .attr("y", (d) => y(d))
+        .attr("width", (d, i) => Math.max(1, x(edges[i + 1]) - x(edges[i]) - 1))
+        .attr("height", (d) => h - y(d))
+        .attr("fill", ATTR_COLOR)
+        .attr("fill-opacity", 0.5)
+        .attr("stroke", ATTR_COLOR);
+
+    g.append("line")
+        .attr("x1", x(0))
+        .attr("y1", 0)
+        .attr("x2", x(0))
+        .attr("y2", h)
+        .attr("stroke", "#9C0D38")
+        .attr("stroke-dasharray", "3 3");
+
+    g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(5));
+    g.append("g").call(d3.axisLeft(y).ticks(5));
+
+    svg.append("text")
+        .attr("x", margin.left + w / 2)
+        .attr("y", h + margin.top + 36)
+        .attr("text-anchor", "middle")
+        .attr("font-size", 12)
+        .text("ΔAttributions MMP (Constant)");
+}
+
+/** A titled white card to draw one chart into. */
+function chartBox(host, heading, caption) {
+    const box = document.createElement("div");
+    box.style.background = "#fff";
+    box.style.borderRadius = "4px";
+    box.style.padding = "12px 14px";
+
+    const h = document.createElement("p");
+    h.style.fontWeight = "700";
+    h.style.fontSize = "13px";
+    h.textContent = heading;
+    box.appendChild(h);
+
+    const c = document.createElement("p");
+    c.style.fontSize = "12px";
+    c.style.color = "#555";
+    c.style.marginBottom = "6px";
+    c.textContent = caption;
+    box.appendChild(c);
+
+    host.appendChild(box);
+    return box;
+}
+
+/** Widen a d3 extent by 5% so points do not sit on the axis. */
+function pad(extent) {
+    const [lo, hi] = extent;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return [0, 1];
+    if (lo === hi) return [lo - 0.5, hi + 0.5];
+    const margin = (hi - lo) * 0.05;
+    return [lo - margin, hi + margin];
 }
 
 /**
