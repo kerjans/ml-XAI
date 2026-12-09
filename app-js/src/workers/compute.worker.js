@@ -33,6 +33,7 @@ importScripts("../shared/attribution.js");
 importScripts("../shared/ml.js");
 importScripts("../shared/trees.js");
 importScripts("../shared/wisp.js");
+importScripts("../shared/mpnn.js");
 
 const WASM_URL = new URL("../../vendor/RDKit_minimal.wasm", self.location.href).href;
 const PREVIEW_ROWS = 12;
@@ -148,6 +149,30 @@ const chem = {
 };
 
 const featureSet = WISP.features.make(chem);
+
+/**
+ * SMILES -> molecular graph for the D-MPNN, memoised.
+ *
+ * Attribution asks for tens of thousands of mutants, many of them repeats,
+ * and parsing dominates the cost if each one is rebuilt.
+ * @type {Map<string, any>}
+ */
+const graphCache = new Map();
+const GRAPH_CACHE_LIMIT = 200000;
+
+function graphFor(smiles) {
+    const hit = graphCache.get(smiles);
+    if (hit !== undefined) return hit;
+    let graph = null;
+    const doc = chem.molJson(smiles);
+    if (doc) {
+        const read = WISP.mpnn.readMolecule(doc);
+        if (read && read.atoms.length) graph = WISP.mpnn.molGraph(read);
+    }
+    if (graphCache.size > GRAPH_CACHE_LIMIT) graphCache.clear();
+    graphCache.set(smiles, graph);
+    return graph;
+}
 
 /** Parsing the same candidate value repeatedly is the hottest ingest cost. */
 const molCache = new Map();
@@ -343,7 +368,83 @@ function computeFeatures(id, mols, wanted) {
  * preserves — so it would be 2048 columns of arithmetic for an identical
  * model.
  */
-function trainModel(id, mols, featureBlocks, taskType) {
+/**
+ * The D-MPNN settings this app trains with.
+ *
+ * chemprop's own defaults are d_h 300 over 50 epochs. Measured here that is
+ * 4.0 s per epoch per 500 molecules — about 7.5 minutes for one fit on
+ * delaney, and the search cross-validates — so the width and the schedule are
+ * cut. Everything structural is chemprop's: depth 3, bond messages, mean
+ * aggregation, batch norm, the 300-wide head's shape, Adam under the Noam-like
+ * schedule. Cost scales with the square of the width, so 128 is about a fifth
+ * of 300 per epoch.
+ *
+ * This is a deliberate deviation and the only one. It costs accuracy on
+ * larger datasets, which is visible in the benchmark table in ROADMAP.md.
+ */
+const GNN_OPTS = { hidden: 128, ffnHidden: 128, depth: 3, epochs: 30, batchSize: 64, seed: 6 };
+
+/** Train a D-MPNN on pre-built graphs, skipping any that failed to parse. */
+function trainGnn(graphs, targets, onEpoch) {
+    const keptGraphs = [];
+    const keptTargets = [];
+    graphs.forEach((g, i) => {
+        if (g) {
+            keptGraphs.push(g);
+            keptTargets.push(targets[i]);
+        }
+    });
+    if (keptGraphs.length < 10) return null;
+    return WISP.mpnn.train(
+        keptGraphs,
+        keptTargets,
+        Object.assign({}, GNN_OPTS, { onEpoch: onEpoch || null })
+    );
+}
+
+/**
+ * Cross-validated MAE for the graph network, on the same folds the tree
+ * models are scored over, so the comparison means something.
+ *
+ * Three folds rather than five: at five this alone would outlast the rest of
+ * the job several times over, and the number is only used to rank candidates.
+ */
+function crossValidateGnn(id, mols, trainIdx, y, folds) {
+    const nFolds = folds === undefined ? 3 : folds;
+    const graphs = trainIdx.map((i) => graphFor(mols[i].smiles));
+    const targets = trainIdx.map((i) => y[i]);
+    if (graphs.filter(Boolean).length < 30) return null;
+
+    const rng = WISP.ingest.mulberry32(42);
+    const order = Array.from(graphs.keys());
+    for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+    }
+
+    const preds = [];
+    const truth = [];
+    for (let f = 0; f < nFolds; f++) {
+        const testIdx = order.filter((_, k) => k % nFolds === f);
+        const fitIdx = order.filter((_, k) => k % nFolds !== f);
+        const model = trainGnn(
+            fitIdx.map((i) => graphs[i]),
+            fitIdx.map((i) => targets[i])
+        );
+        if (!model) return null;
+        const foldGraphs = testIdx.map((i) => graphs[i]).filter(Boolean);
+        const foldTruth = testIdx.filter((i) => graphs[i]).map((i) => targets[i]);
+        const out = model.predictGraphs(foldGraphs);
+        for (let k = 0; k < out.length; k++) {
+            preds.push(out[k]);
+            truth.push(foldTruth[k]);
+        }
+        report(id, WISP.STAGES[1], 0.2 + 0.08 * ((f + 1) / nFolds));
+    }
+    return WISP.ml.regressionMetrics(Float64Array.from(truth), Float64Array.from(preds));
+}
+
+function trainModel(id, mols, featureBlocks, taskType, spec) {
     const ml = WISP.ml;
     const y = Float64Array.from(mols.map((m) => m.target));
     const split = ml.trainTestSplit(mols.length, 6);
@@ -357,7 +458,7 @@ function trainModel(id, mols, featureBlocks, taskType) {
         const make = () => new WISP.trees.RandomForest({ nEstimators: 100, seed: 42, classifier: true });
         const metrics = ml.crossValMetrics(make, {}, ml.selectRows(block.matrix, split.train), ml.selectValues(y, split.train), { folds: 5, seed: 42 });
         results.push({ model: "ProbabilisticRandomForest", feature: name, params: {}, ...metrics });
-        best = { model: "ProbabilisticRandomForest", feature: name, params: {}, make, metrics };
+        best = { model: "ProbabilisticRandomForest", feature: name, params: {}, make, metrics, kind: "tree" };
     } else {
         // PARAM_GRID["HistGradientBoostingRegressor"] from ml_helper.py
         const grid = { learningRate: [0.01, 0.05, 0.1], maxDepth: [3, 5, 7, 64] };
@@ -395,7 +496,32 @@ function trainModel(id, mols, featureBlocks, taskType) {
             };
             results.push(row);
             if (!best || metrics.mae < best.metrics.mae) {
-                best = { model: row.model, feature: name, params: found.params, make, metrics };
+                best = { model: row.model, feature: name, params: found.params, make, metrics, kind: "tree" };
+            }
+        }
+
+        // The graph network competes on the same terms: cross-validated MAE
+        // on the training split, lowest wins. chemprop.py only ever builds one
+        // for regression, so neither does this.
+        if (!spec || spec.useGnn !== false) {
+            const t0 = Date.now();
+            const gnnMetrics = crossValidateGnn(id, mols, split.train, y);
+            if (gnnMetrics) {
+                results.push({ model: "D-MPNN", feature: "molecular graph", params: GNN_OPTS, ...gnnMetrics });
+                log(
+                    id,
+                    `  D-MPNN on the molecular graph: MAE ${gnnMetrics.mae.toFixed(3)} ` +
+                        `(${((Date.now() - t0) / 1000).toFixed(1)}s)`
+                );
+                if (!best || gnnMetrics.mae < best.metrics.mae) {
+                    best = {
+                        model: "D-MPNN",
+                        feature: "molecular graph",
+                        params: GNN_OPTS,
+                        metrics: gnnMetrics,
+                        kind: "gnn",
+                    };
+                }
             }
         }
     }
@@ -403,13 +529,23 @@ function trainModel(id, mols, featureBlocks, taskType) {
     if (!best) throw new Error("No feature block could be used to train a model.");
 
     // Refit on the whole training set and score the held-out fifth.
-    const block = featureBlocks[best.feature];
-    const model = best.make(best.params);
-    model.fit(ml.selectRows(block.matrix, split.train), ml.selectValues(y, split.train));
-
-    const Xtest = ml.selectRows(block.matrix, split.test);
     const yTest = ml.selectValues(y, split.test);
-    const predicted = model.predict(Xtest);
+    let model;
+    let predicted;
+    if (best.kind === "gnn") {
+        log(id, `Refitting the D-MPNN on the full training split`);
+        model = trainGnn(
+            split.train.map((i) => graphFor(mols[i].smiles)),
+            split.train.map((i) => y[i]),
+            (e, total) => report(id, WISP.STAGES[1], 0.3 + 0.1 * (e / total))
+        );
+        predicted = model.predictGraphs(split.test.map((i) => graphFor(mols[i].smiles)));
+    } else {
+        const block = featureBlocks[best.feature];
+        model = best.make(best.params);
+        model.fit(ml.selectRows(block.matrix, split.train), ml.selectValues(y, split.train));
+        predicted = model.predict(ml.selectRows(block.matrix, split.test));
+    }
     // Carry the molecule along with each point so the evaluation plot can show
     // which one a dot is, the way the MMP chart does.
     const testMols = split.test.map((row) => mols[row]);
@@ -450,7 +586,7 @@ function trainModel(id, mols, featureBlocks, taskType) {
         );
     }
 
-    return { results, best, model, split, y, evaluation };
+    return { results, best, model, split, y, evaluation, kind: best.kind };
 }
 
 /**
@@ -505,8 +641,37 @@ function computeImportance(id, featureBlocks, trained, taskType) {
  * @returns {(smilesList: string[]) => Map<string, number>}
  */
 function makeSmilesPredictor(trained, onPredicted) {
-    const block = featureSet.blocks[trained.best.feature];
     const BATCH = 1000;
+
+    // The graph network takes molecules, not feature rows, so it needs its own
+    // path — but the same signature, which is the whole point: attribution
+    // mutates atoms and asks for predictions, and does not care what is
+    // answering.
+    if (trained.kind === "gnn") {
+        return (smilesList) => {
+            /** @type {Map<string, number>} */
+            const out = new Map();
+            for (let start = 0; start < smilesList.length; start += BATCH) {
+                const slice = smilesList.slice(start, start + BATCH);
+                const graphs = [];
+                const keep = [];
+                for (const smiles of slice) {
+                    const graph = graphFor(smiles);
+                    if (graph) {
+                        graphs.push(graph);
+                        keep.push(smiles);
+                    }
+                }
+                if (!graphs.length) continue;
+                const predictions = trained.model.predictGraphs(graphs);
+                keep.forEach((smiles, i) => out.set(smiles, predictions[i]));
+                if (onPredicted) onPredicted(keep.length);
+            }
+            return out;
+        };
+    }
+
+    const block = featureSet.blocks[trained.best.feature];
 
     return (smilesList) => {
         /** @type {Map<string, number>} */
@@ -541,12 +706,42 @@ function makeSmilesPredictor(trained, onPredicted) {
  * This is what the idle workers run.
  */
 function attributeSlice(payload) {
+    const BATCH = 1000;
+    let predict;
+
+    if (payload.kind === "gnn") {
+        const model = WISP.mpnn.deserializeModel(payload.model);
+        predict = (smilesList) => {
+            /** @type {Map<string, number>} */
+            const out = new Map();
+            for (let start = 0; start < smilesList.length; start += BATCH) {
+                const slice = smilesList.slice(start, start + BATCH);
+                const graphs = [];
+                const keep = [];
+                for (const smiles of slice) {
+                    const graph = graphFor(smiles);
+                    if (graph) {
+                        graphs.push(graph);
+                        keep.push(smiles);
+                    }
+                }
+                if (!graphs.length) continue;
+                const predictions = model.predictGraphs(graphs);
+                keep.forEach((smiles, i) => out.set(smiles, predictions[i]));
+            }
+            return out;
+        };
+        const attributions = WISP.attribution.attributeMolecules(payload.molecules, chem, predict, {
+            chunkSize: 128,
+        });
+        return attributions.map((row) => Array.from(row));
+    }
+
     const model = WISP.trees.deserializeModel(payload.model);
     const block = featureSet.blocks[payload.featureName];
     if (!block) throw new Error("Unknown feature block: " + payload.featureName);
 
-    const BATCH = 1000;
-    const predict = (smilesList) => {
+    predict = (smilesList) => {
         /** @type {Map<string, number>} */
         const out = new Map();
         for (let start = 0; start < smilesList.length; start += BATCH) {
@@ -616,7 +811,7 @@ async function runJob(id, payload) {
 
     report(id, stages[1], 0.3);
     log(id, "Searching models:");
-    const trained = trainModel(id, mols, featureBlocks, taskType);
+    const trained = trainModel(id, mols, featureBlocks, taskType, spec);
     const gridSearch = trained.results;
     const evaluation = trained.evaluation;
 
@@ -776,7 +971,9 @@ async function runJob(id, payload) {
         // What the main thread needs to attribute a molecule without re-training.
         attributionModel: spec.skipAtomAttributions
             ? null
-            : { model: WISP.trees.serializeModel(trained.model), featureName: trained.best.feature },
+            : trained.kind === "gnn"
+              ? { kind: "gnn", model: WISP.mpnn.serializeModel(trained.model), featureName: trained.best.feature }
+              : { kind: "tree", model: WISP.trees.serializeModel(trained.model), featureName: trained.best.feature },
         mmpOverview,
         mmpPairs: pairs,
         featureImportance,

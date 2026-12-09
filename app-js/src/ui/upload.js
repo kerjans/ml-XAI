@@ -188,6 +188,7 @@ export function currentSelection() {
     const idCol = /** @type {HTMLSelectElement} */ (el("id-column")).value;
     const name = /** @type {HTMLInputElement} */ (el("name-column")).value;
     const skip = /** @type {HTMLInputElement} */ (el("skip_aa")).checked;
+    const gnn = /** @type {HTMLInputElement} */ (el("use_gnn"));
 
     if (!currentText || !smilesCol || !targetCol) return null;
     return {
@@ -199,6 +200,7 @@ export function currentSelection() {
             targetCol,
             idCol,
             skipAtomAttributions: skip,
+            useGnn: gnn ? gnn.checked : true,
         },
     };
 }

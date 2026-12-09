@@ -265,6 +265,7 @@ export class AttributionService {
     /** @private */
     async _runBatch(batch) {
         const rows = await this._pool.run(WISP.REQ.ATTRIBUTE, {
+            kind: this._spec.kind || "tree",
             model: this._spec.model,
             featureName: this._spec.featureName,
             molecules: batch.map((m) => ({ smiles: m.smiles, atoms: m.atoms })),

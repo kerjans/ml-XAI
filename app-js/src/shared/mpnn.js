@@ -970,6 +970,47 @@
         return model;
     }
 
+    /**
+     * Everything needed to predict, and nothing else.
+     *
+     * Adam's moment estimates and the training history are dropped: they are
+     * larger than the weights and useless outside the training loop. What
+     * remains is posted to the attribution workers, which only ever call
+     * forward.
+     */
+    function serializeModel(model) {
+        return {
+            kind: "gnn",
+            opts: {
+                hidden: model.opts.hidden,
+                ffnHidden: model.opts.ffnHidden,
+                depth: model.opts.depth,
+                batchNorm: model.opts.batchNorm,
+                batchSize: model.opts.batchSize,
+            },
+            W_i: model.W_i, W_h: model.W_h, W_o: model.W_o, b_o: model.b_o,
+            W1: model.W1, b1: model.b1, W2: model.W2, b2: model.b2,
+            bnGamma: model.bnGamma, bnBeta: model.bnBeta,
+            bnMean: model.bnMean, bnVar: model.bnVar,
+            targetMean: model.targetMean,
+            targetStd: model.targetStd,
+        };
+    }
+
+    function deserializeModel(data) {
+        const model = new MPNN(data.opts);
+        for (const key of [
+            "W_i", "W_h", "W_o", "b_o", "W1", "b1", "W2", "b2",
+            "bnGamma", "bnBeta", "bnMean", "bnVar",
+        ]) {
+            model[key].set(data[key]);
+        }
+        model.targetMean = data.targetMean;
+        model.targetStd = data.targetStd;
+        model.trained = true;
+        return model;
+    }
+
     WISP.mpnn = {
         ATOM_FDIM,
         BOND_FDIM,
@@ -991,5 +1032,7 @@
         Adam,
         MPNN,
         train,
+        serializeModel,
+        deserializeModel,
     };
 })(typeof self !== "undefined" ? self : globalThis);

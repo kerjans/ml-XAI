@@ -252,7 +252,7 @@ src/
   shared/trees.js       histogram trees, forest, gradient boosting
   shared/attribution.js mutation-based atom attributions
   shared/wisp.js        the delta-attribution analytics
-  shared/mpnn.js        chemprop-style D-MPNN (not in the model search)
+  shared/mpnn.js        chemprop-style D-MPNN, a candidate in the model search
   chem/rdkit.js         RDKit loader + depiction helper (main thread)
   state/attributions.js on-demand attributions + the calibrated colour scale
   state/db.js           IndexedDB wrapper, replaces the per-job working_dir
