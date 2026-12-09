@@ -127,47 +127,60 @@ the browser cache, so an edited file can keep running its old version with no
 visible sign. A deployed copy needs no server of its own — it is a file copy
 to any static host.
 
-- <http://localhost:8000/tests/> — **104 unit tests** over ingest, the worker
-  protocol, molblock editing, standardization and featurization. No RDKit: the
-  modules take injected callbacks, so the suite is instant and deterministic.
-  Results also land on `window.__testResults`.
-- <http://localhost:8000/tests/parity.html> — **standardizer parity against
-  Python**. Currently 200/200 against Python with tautomerization disabled.
-  Results land on `window.__parityResults`.
-- <http://localhost:8000/tests/mmp-parity.html> — **mmpdb parity**. Compares
-  `mmpdb.js` against output from the real `mmpdb 2.1` CLI. Currently 163/163
-  with no missing and no extra pairs. Results land on `window.__mmpParity`.
-- <http://localhost:8000/tests/attribution-parity.html> — **attribution
-  parity**. Checks the attributor against Python element by element, using a
-  model both sides can compute identically. Results land on
-  `window.__attrParity`.
-- <http://localhost:8000/tests/descriptor-parity.html> — **descriptor
-  parity**. Checks all 178 implemented descriptors against Python's
-  `Descriptors.descList`, value by value. Currently 178 exact of 196
-  implemented. Results land on `window.__descParity`.
+- <http://localhost:8000/tests/> — **268 unit tests** over ingest, the worker
+  protocol, molblock editing, standardization, featurization, descriptors,
+  Gasteiger charges, mmpdb, the models, attributions and the Δ-analytics. No
+  RDKit: the modules take injected callbacks, so the suite is instant and
+  deterministic. Results land on `window.__testResults`.
+- <http://localhost:8000/tests/parity.html> — **the parity suite**: every
+  check against Python in one pass, currently **76/76 across 5 suites**. This
+  is the page to open. It runs each suite in its own frame, one at a time,
+  discarding each when it is done — four of the five load their own RDKit
+  WebAssembly instance and keeping them all alive would cost far more memory
+  than the checking is worth. Results land on `window.__paritySuite`.
+
+  Each suite also stands alone, and each publishes `window.__parity` in the
+  same shape:
+
+  | suite | module | compares against |
+  | --- | --- | --- |
+  | [standardize-parity.html](tests/standardize-parity.html) | `standardize.js` | WISP's `Standardizer`, 200/200 with tautomerization disabled |
+  | [descriptor-parity.html](tests/descriptor-parity.html) | `descriptors.js` | RDKit's `descList`, 178 exact of 196 implemented |
+  | [mmp-parity.html](tests/mmp-parity.html) | `mmpdb.js` | the real `mmpdb 2.1` CLI, 163/163 pairs |
+  | [attribution-parity.html](tests/attribution-parity.html) | `attribution.js` | `atom_attributor_vec`, element by element |
+  | [wisp-parity.html](tests/wisp-parity.html) | `wisp.js` | `plotting_helper.py`, 45/45 |
+
 - <http://localhost:8000/tests/bench-models.html> — model backend benchmark
   (Pyodide vs hand-written JS). The only page that touches a CDN.
 
-Regenerate the parity fixtures after changing the code they cover:
+The suites score through `tests/parity-harness.js`, which owns the tolerances
+so the same judgement is not made five times in five places: `exact` for
+counts and set membership, `float` (1e-9) for reordered double arithmetic,
+`rounded` (1e-5) where RDKit.js has already rounded its own output to about
+six significant figures. A quantity the port knowingly only approximates —
+the 18 charge-derived descriptors — is scored as a match *rate* with a floor,
+not as equality, so the claim stays honest.
+
+### Regenerating the fixtures
+
+The fixtures are committed, so this is only needed after changing something
+the Python side computes:
 
 ```bash
-PYTHONPATH=$PWD python app-js/tests/fixtures/make_reference.py
+make fixtures
 ```
 
-```bash
-PATH="$HOME/micromamba/envs/wisp/bin:$PATH" PYTHONPATH=$PWD python app-js/tests/fixtures/make_mmp_reference.py
-```
-
-```bash
-PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_reference.py
-```
+That runs all four reference scripts against the `wisp` environment. Point it
+elsewhere with `make fixtures WISP_ENV=/path/to/env`. The output is
+deterministic: regenerating without changing the Python leaves the files
+byte-identical.
 
 The descriptor *tables* (fragment SMARTS, Crippen patterns, VSA bins, Bondi
 radii) are generated too, and `src/shared/descriptor_data.js` should never be
 hand-edited:
 
 ```bash
-PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_data.py
+make descriptor_data
 ```
 
 ## Layout
@@ -175,17 +188,22 @@ PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_data.py
 ```
 index.html              shell markup; loads the vendored scripts
 styles.css              ported from WISP/app/style.css
+serve.py                static server with caching disabled
 vendor/                 RDKit.js + D3, committed with checksums
 tests/
   index.html            open in a browser to run the unit suites
-  parity.html           compares the standardizer against Python
   harness.js            ~60 line assertion harness
-  ingest.tests.js       parsing, sniffing, inference, sampling, validation
-  protocol.tests.js     worker contract and job id format
-  molblock.tests.js     V2000 parsing, charges, valence, atom edits
-  standardize.tests.js  stereo, fragments, pipeline, duplicate filtering
-  features.tests.js     bit strings, blocks, descriptor alignment
-  fixtures/             SDF sample, Python reference, and its generator
+  *.tests.js            one suite per shared module
+  parity.html           THE PARITY SUITE: runs every check below in one pass
+  parity-harness.js     shared scoring, tolerances and result contract
+  parity.css            shared styling for the parity pages
+  standardize-parity.html   standardize.js vs WISP's Standardizer
+  descriptor-parity.html    descriptors.js vs RDKit's descList
+  mmp-parity.html           mmpdb.js vs the real mmpdb 2.1 CLI
+  attribution-parity.html   attribution.js vs atom_attributor_vec
+  wisp-parity.html          wisp.js vs plotting_helper.py
+  bench-models.html     Pyodide vs hand-written JS (touches a CDN)
+  fixtures/             SDF sample, Python references, and their generators
 src/
   main.js               wiring only
   shared/protocol.js    worker message contract (classic script, dual-loaded)
@@ -193,17 +211,19 @@ src/
   shared/molblock.js    V2000 parse/edit/serialise — RDKit.js has no RWMol
   shared/standardize.js standardization subset + duplicate filtering
   shared/features.js    Morgan / RDK / MACCS / descriptor blocks
-  shared/mmpdb.js       matched molecular pairs: all of mmpdb, in one file
   shared/descriptors.js RDKit's descList, ported
-  shared/gasteiger.js   Gasteiger-Marsili partial charges
-  shared/attribution.js mutation-based atom attributions
-serve.py                static server with caching disabled
   shared/descriptor_data.js  GENERATED tables; do not edit
+  shared/gasteiger.js   Gasteiger-Marsili partial charges
+  shared/mmpdb.js       matched molecular pairs: all of mmpdb, in one file
+  shared/ml.js          matrices, splits, metrics, search, importance
+  shared/trees.js       histogram trees, forest, gradient boosting
+  shared/attribution.js mutation-based atom attributions
+  shared/wisp.js        the delta-attribution analytics
   chem/rdkit.js         RDKit loader + depiction helper (main thread)
   state/db.js           IndexedDB wrapper, replaces the per-job working_dir
   state/jobs.js         job model
   workers/pool.js       worker pool, main-thread side
-  workers/compute.worker.js   classic worker: parsing, sniffing, pipeline
+  workers/compute.worker.js   classic worker: adapters and stage sequencing
   ui/shell.js           sidebar, tabs, overlay
   ui/upload.js          file input and column selectors
   ui/dataset.js         dataset preview, stats and warnings

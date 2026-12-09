@@ -3,152 +3,193 @@
 
 <head>
     <meta charset="UTF-8">
-    <title>WISP JS — parity against Python</title>
+    <title>WISP JS — parity suite</title>
+    <link rel="stylesheet" href="parity.css">
     <style>
-        body {
-            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-            background: #10243f;
-            color: #e6ecf7;
-            margin: 0;
-            padding: 24px;
-            font-size: 13px;
-            line-height: 1.55;
-        }
-
-        h1 { font-size: 18px; margin: 0 0 4px; }
-        .sub { opacity: .6; margin-bottom: 20px; max-width: 70ch; }
-        .summary { padding: 10px 14px; border-radius: 4px; font-weight: 700; margin: 14px 0 8px; }
-        .pass { background: #10431f; color: #86f0a6; }
-        .fail { background: #4a1016; color: #ffb3bd; }
-        .warn { background: #4a3a10; color: #ffe08a; }
-        table { border-collapse: collapse; margin-top: 10px; width: 100%; }
-        th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid #22395c; vertical-align: top; }
-        th { opacity: .6; font-weight: 400; }
-        td.smi { font-size: 12px; word-break: break-all; }
+        .suite-row td:first-child { font-weight: 700; }
+        .pill { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; }
+        .pill.pass { background: #10431f; color: #86f0a6; }
+        .pill.fail { background: #4a1016; color: #ffb3bd; }
+        .pill.wait { background: #16314f; color: #9ab4d4; }
+        #progress { margin: 10px 0; opacity: .7; }
     </style>
 </head>
 
 <body>
-    <h1>Parity: JavaScript standardizer vs Python</h1>
+    <h1>Parity suite</h1>
     <p class="sub">
-        Compares <code>src/shared/standardize.js</code> against a reference produced by the
-        Python <code>Standardizer</code> on the first 200 molecules of
-        <code>examples/delaney-processed.csv</code>, using WISP's own configuration.
-        The JS port does not implement canonical tautomerization, so the honest
-        comparison is against the Python run with that step disabled; both are shown.
-        Results are also left on <code>window.__parityResults</code>.
+        Runs every parity check in one pass and reports the total. Each suite compares one
+        module against output from the real Python implementation — the actual
+        <code>mmpdb</code> CLI, RDKit's own <code>descList</code>, WISP's
+        <code>Standardizer</code>, <code>atom_attributor_vec</code> and
+        <code>plotting_helper</code> — rather than against a reimplementation of it.
+        This is what makes the fidelity claims in the roadmap checkable instead of asserted.
+    </p>
+    <p class="sub">
+        Suites run one at a time, in their own frame, which is then discarded: four of the
+        five load their own RDKit WebAssembly instance, and keeping them all alive at once
+        would cost far more memory than the checking is worth. A few seconds warm, longer
+        on the first run while the WebAssembly is fetched and compiled.
+        Regenerate the fixtures with <code>make fixtures</code> after changing anything
+        the Python side computes. Results land on <code>window.__paritySuite</code>.
     </p>
 
-    <div id="out">running…</div>
-
-    <script src="../vendor/d3.v7.min.js"></script>
-    <script src="../vendor/RDKit_minimal.js"></script>
-    <script src="../src/shared/protocol.js"></script>
-    <script src="../src/shared/molblock.js"></script>
-    <script src="../src/shared/standardize.js"></script>
+    <div id="summary" class="summary running">starting…</div>
+    <div id="progress"></div>
+    <div id="out"></div>
+    <div id="frames"></div>
 
     <script>
-        (async function () {
-            const out = document.getElementById("out");
-            const RDKit = await initRDKitModule({
-                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
-            });
+        /**
+         * Every suite, in the order the pipeline uses them. `slow` is only a
+         * hint for the per-suite timeout: the descriptor suite computes 196
+         * descriptors over hundreds of molecules and genuinely needs longer.
+         */
+        const SUITES = [
+            { file: "standardize-parity.html", label: "Standardization", module: "standardize.js" },
+            { file: "descriptor-parity.html", label: "Descriptors", module: "descriptors.js", slow: true },
+            { file: "mmp-parity.html", label: "Matched pairs", module: "mmpdb.js", slow: true },
+            { file: "attribution-parity.html", label: "Atom attributions", module: "attribution.js" },
+            { file: "wisp-parity.html", label: "Δ-attribution analytics", module: "wisp.js" },
+        ];
 
-            function withMol(input, fn) {
-                let mol = null;
-                try {
-                    mol = RDKit.get_mol(input);
-                    if (!mol || !mol.is_valid()) return null;
-                    return fn(mol);
-                } catch (e) {
-                    return null;
-                } finally {
-                    if (mol && mol.delete) mol.delete();
-                }
-            }
+        const TIMEOUT_MS = 60000;
+        const SLOW_TIMEOUT_MS = 240000;
 
-            const chem = {
-                canonicalize: (s) => withMol(s, (m) => m.get_smiles()),
-                heavyAtomCount: (s) => withMol(s, (m) => m.get_num_atoms()),
-                smilesToMolblock: (s) => withMol(s, (m) => m.get_molblock()),
-                molblockToSmiles: (mb) => withMol(mb, (m) => m.get_smiles()),
-            };
+        const summaryEl = document.getElementById("summary");
+        const progressEl = document.getElementById("progress");
+        const outEl = document.getElementById("out");
+        const framesEl = document.getElementById("frames");
 
-            const fixture = await (await fetch("fixtures/standardized_delaney.json")).json();
+        /**
+         * Load one suite in a frame and wait for it to publish `__parity`.
+         * The frame is removed afterwards so its RDKit instance is collected.
+         */
+        function runSuite(suite) {
+            return new Promise((resolve) => {
+                const frame = document.createElement("iframe");
+                frame.className = "suite";
+                frame.src = suite.file + "?t=" + Date.now();
+                framesEl.appendChild(frame);
 
-            let matchFull = 0, matchNoTaut = 0, jsFailed = 0;
-            const mismatches = [];
+                const started = Date.now();
+                const limit = suite.slow ? SLOW_TIMEOUT_MS : TIMEOUT_MS;
+                let done = false;
 
-            for (const rec of fixture.records) {
-                const res = WISP.standardize.standardize(rec.input, chem);
-                const js = res.smiles;
-                if (!js) { jsFailed++; }
+                const finish = (result) => {
+                    if (done) return;
+                    done = true;
+                    clearInterval(poll);
+                    frame.remove();
+                    resolve(Object.assign({ suite, elapsedMs: Date.now() - started }, result));
+                };
 
-                // Compare canonical forms through the same toolkit, so the
-                // comparison is about standardization, not SMILES writing.
-                const pyFull = rec.python ? chem.canonicalize(rec.python) : null;
-                const pyNoTaut = rec.python_no_tautomer ? chem.canonicalize(rec.python_no_tautomer) : null;
-
-                if (js && js === pyFull) matchFull++;
-                if (js && js === pyNoTaut) matchNoTaut++;
-                else if (mismatches.length < 15) {
-                    mismatches.push({ input: rec.input, js, py: pyNoTaut, pyFull });
-                }
-            }
-
-            const n = fixture.records.length;
-            window.__parityResults = {
-                total: n,
-                matchFull,
-                matchNoTaut,
-                jsFailed,
-                mismatchSample: mismatches,
-            };
-
-            const pct = (x) => ((x / n) * 100).toFixed(1) + "%";
-            out.innerHTML = "";
-
-            const headline = document.createElement("div");
-            const rate = matchNoTaut / n;
-            headline.className = "summary " + (rate >= 0.98 ? "pass" : rate >= 0.9 ? "warn" : "fail");
-            headline.textContent =
-                `${matchNoTaut}/${n} (${pct(matchNoTaut)}) match Python with tautomerization disabled` +
-                ` — the like-for-like comparison`;
-            out.appendChild(headline);
-
-            const second = document.createElement("div");
-            second.className = "summary warn";
-            second.textContent =
-                `${matchFull}/${n} (${pct(matchFull)}) match Python's full pipeline` +
-                ` (the gap is the tautomer step we deliberately do not implement)`;
-            out.appendChild(second);
-
-            if (jsFailed) {
-                const f = document.createElement("div");
-                f.className = "summary fail";
-                f.textContent = `${jsFailed} molecule(s) failed to standardize in JS`;
-                out.appendChild(f);
-            }
-
-            if (mismatches.length) {
-                const table = document.createElement("table");
-                table.innerHTML =
-                    "<tr><th>input</th><th>javascript</th><th>python (no tautomer)</th></tr>";
-                for (const m of mismatches) {
-                    const tr = document.createElement("tr");
-                    for (const v of [m.input, m.js, m.py]) {
-                        const td = document.createElement("td");
-                        td.className = "smi";
-                        td.textContent = v === null ? "(failed)" : v;
-                        tr.appendChild(td);
+                const poll = setInterval(() => {
+                    let published = null;
+                    try {
+                        published = frame.contentWindow && frame.contentWindow.__parity;
+                    } catch (e) {
+                        // Same-origin, so this should not happen; treat it as fatal
+                        // rather than spinning until the timeout.
+                        finish({ error: "could not read the suite frame: " + e.message });
+                        return;
                     }
-                    table.appendChild(tr);
-                }
-                out.appendChild(table);
+                    if (published) finish({ parity: published });
+                    else if (Date.now() - started > limit) {
+                        finish({ error: `timed out after ${Math.round(limit / 1000)}s` });
+                    }
+                }, 250);
+            });
+        }
+
+        (async function () {
+            const results = [];
+
+            for (let i = 0; i < SUITES.length; i++) {
+                const suite = SUITES[i];
+                progressEl.textContent =
+                    `running ${i + 1}/${SUITES.length}: ${suite.label}…`;
+                render(results, suite);
+                results.push(await runSuite(suite));
+                render(results, null);
             }
+
+            progressEl.textContent = "";
+
+            const total = results.reduce((a, r) => a + (r.parity ? r.parity.total : 0), 0);
+            const passed = results.reduce((a, r) => a + (r.parity ? r.parity.passed : 0), 0);
+            const broken = results.filter((r) => r.error || !r.parity || r.parity.failed > 0);
+            const seconds = (results.reduce((a, r) => a + r.elapsedMs, 0) / 1000).toFixed(0);
+
+            summaryEl.className = "summary " + (broken.length ? "fail" : "pass");
+            summaryEl.textContent = broken.length
+                ? `${passed}/${total} checks match Python — ${broken.length} suite(s) need attention (${seconds}s)`
+                : `${passed}/${total} checks across ${results.length} suites match Python (${seconds}s)`;
+
+            window.__paritySuite = {
+                total,
+                passed,
+                failed: total - passed,
+                suites: results.map((r) => ({
+                    name: r.suite.label,
+                    file: r.suite.file,
+                    module: r.suite.module,
+                    elapsedMs: r.elapsedMs,
+                    error: r.error || (r.parity && r.parity.error) || null,
+                    total: r.parity ? r.parity.total : 0,
+                    passed: r.parity ? r.parity.passed : 0,
+                    failed: r.parity ? r.parity.failed : 0,
+                    failures: r.parity ? r.parity.failures : [],
+                    notes: r.parity ? r.parity.notes : [],
+                })),
+            };
         })().catch((err) => {
-            document.getElementById("out").textContent = "FAILED: " + err;
+            summaryEl.className = "summary fail";
+            summaryEl.textContent = "runner failed: " + (err && err.message ? err.message : err);
+            window.__paritySuite = { error: String(err) };
         });
+
+        /** @param {Array<any>} done @param {any} running */
+        function render(done, running) {
+            const rows = ["<table><tr><th>suite</th><th>module</th><th>checks</th>" +
+                "<th>status</th><th>time</th><th>notes</th></tr>"];
+
+            for (const r of done) {
+                const p = r.parity;
+                const ok = !r.error && p && p.failed === 0;
+                const status = r.error
+                    ? `<span class="pill fail">${esc(r.error)}</span>`
+                    : ok
+                        ? '<span class="pill pass">match</span>'
+                        : `<span class="pill fail">${p.failed} differ</span>`;
+                const detail = r.error
+                    ? ""
+                    : (p.failures || []).slice(0, 3).join("; ") || (p.notes || []).join(" ");
+                rows.push(
+                    `<tr class="suite-row"><td><a href="${r.suite.file}">${esc(r.suite.label)}</a></td>` +
+                    `<td>${esc(r.suite.module)}</td>` +
+                    `<td class="num">${p ? p.passed + "/" + p.total : "—"}</td>` +
+                    `<td>${status}</td>` +
+                    `<td class="num">${(r.elapsedMs / 1000).toFixed(1)}s</td>` +
+                    `<td>${esc(detail)}</td></tr>`
+                );
+            }
+
+            if (running) {
+                rows.push(
+                    `<tr class="suite-row"><td>${esc(running.label)}</td>` +
+                    `<td>${esc(running.module)}</td><td class="num">—</td>` +
+                    `<td><span class="pill wait">running…</span></td><td class="num">—</td><td></td></tr>`
+                );
+            }
+
+            rows.push("</table>");
+            outEl.innerHTML = rows.join("");
+        }
+
+        function esc(s) {
+            return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
     </script>
 </body>
 
