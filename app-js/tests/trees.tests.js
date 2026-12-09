@@ -121,6 +121,22 @@
         ok(accuracy > 0.95, "accuracy " + accuracy);
     });
 
+    test("a classifier handles non-0/1 binary labels like {-1, 1} and {1, 2}", () => {
+        const { X } = sparseProblem(100, 40, 14);
+        for (const [neg, pos] of [[-1, 1], [1, 2]]) {
+            const labels = [];
+            for (let i = 0; i < X.rows; i++) labels.push(X.data[i * X.cols] ? pos : neg);
+            const model = new trees.RandomForest({ nEstimators: 15, seed: 2, classifier: true }).fit(X, labels);
+            const proba = model.predict(X);
+            ok(Array.from(proba).every((p) => p >= 0 && p <= 1), "probabilities stay in [0, 1]");
+            const predicted = model.predictClasses(X);
+            ok(Array.from(predicted).every((v) => v === neg || v === pos), "hard labels match original classes");
+            const m = ml.classificationMetrics(labels, predicted);
+            deepEq(m.labels, [neg, pos]);
+            ok(m.accuracy > 0.95, `accuracy for [${neg}, ${pos}] was ${m.accuracy}`);
+        }
+    });
+
     group("trees / histogram gradient boosting");
 
     test("boosting learns a one-feature function", () => {
@@ -192,11 +208,12 @@
     test("a classifier keeps returning probabilities after a round trip", () => {
         const { X } = sparseProblem(60, 20, 23);
         const labels = [];
-        for (let i = 0; i < X.rows; i++) labels.push(X.data[i * X.cols]);
+        for (let i = 0; i < X.rows; i++) labels.push(X.data[i * X.cols] ? 2 : -1);
         const model = new trees.RandomForest({ nEstimators: 8, seed: 1, classifier: true }).fit(X, labels);
         const clone = trees.deserializeModel(trees.serializeModel(model));
         deepEq(Array.from(clone.predict(X)), Array.from(model.predict(X)));
-        ok(typeof clone.predictClasses === "function", "hard labels still available");
+        deepEq(Array.from(clone.predictClasses(X)), Array.from(model.predictClasses(X)));
+        deepEq(clone.classes, [-1, 2]);
     });
 
     test("serialising drops the training bins", () => {
