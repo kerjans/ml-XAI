@@ -28,9 +28,20 @@ from rdkit.Chem import Descriptors
 
 from standardizer.mol_standardizer import Standardizer
 
-SOURCE = Path("examples/delaney-processed.csv")
+# Paths are resolved from this file, not from the working directory, so the
+# script runs the same from the repository root or from app-js/.
+HERE = Path(__file__).resolve().parent
+APP_JS = HERE.parent.parent
+REPO_ROOT = APP_JS.parent
+SOURCE = REPO_ROOT / "examples/delaney-processed.csv"
+
+# Recorded in the fixture metadata. Relative to the repository, never the
+# absolute path: the fixtures are committed, and an absolute path would
+# bake one machine's home directory into them and change on every run
+# from a different checkout.
+SOURCE_LABEL = SOURCE.relative_to(REPO_ROOT).as_posix()
 N_MOLECULES = 120
-OUTPUT = Path("app-js/tests/fixtures/descriptors_delaney.json")
+OUTPUT = HERE / "descriptors_delaney.json"
 
 # A few awkward shapes on top of the dataset slice: a salt, a charged species,
 # an aromatic heterocycle, a tiny molecule and one with no ring at all.
@@ -93,7 +104,7 @@ def main() -> None:
     OUTPUT.write_text(
         json.dumps(
             {
-                "source": f"{SOURCE} (first {N_MOLECULES}) plus hand-picked cases",
+                "source": f"{SOURCE_LABEL} (first {N_MOLECULES}) plus hand-picked cases",
                 "rdkit_descriptor_count": len(names),
                 "names": names,
                 "records": records,

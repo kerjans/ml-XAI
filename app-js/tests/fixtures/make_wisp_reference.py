@@ -23,7 +23,11 @@ import sys
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+# Paths are resolved from this file, so the script runs the same from the
+# repository root or from app-js/.
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, REPO_ROOT)
 
 from sklearn.metrics import accuracy_score
 
@@ -32,7 +36,6 @@ from WISP.plotting_helper import (
     get_r2_and_summed_data_attributions_const,
 )
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 N_PAIRS = 120
 SEED = 20251209
 

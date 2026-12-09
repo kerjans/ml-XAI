@@ -21,7 +21,7 @@ released artifact.
 Verify at any time:
 
 ```bash
-make check_vendor      # or: shasum -a 256 app-js/vendor/*
+make check_vendor      # from app-js/, or: shasum -a 256 vendor/*
 ```
 
 ## Attribution
@@ -81,4 +81,4 @@ Both are classic scripts, which is why the compute worker is a classic worker
 4. Re-check the third-party table above against the new binary.
 5. Re-run the browser checks — the RDKit API surface is not stable across
    versions, and the shipped TypeScript typings under-report it (see
-   `ROADMAP_JS_PORT.md` §3), so verify against the runtime rather than the docs.
+   `ROADMAP.md` §3), so verify against the runtime rather than the docs.

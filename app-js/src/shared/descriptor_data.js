@@ -2,7 +2,7 @@
  * descriptor_data.js — tables extracted from RDKit.
  *
  * GENERATED FILE. Do not edit by hand; regenerate with
- *   PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_data.py
+ *   cd app-js && make descriptor_data
  *
  * Contents:
  *   fragments       85 [name, SMARTS] pairs from FragmentDescriptors.csv,

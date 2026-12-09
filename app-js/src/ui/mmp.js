@@ -8,7 +8,7 @@
  *
  * Note the sign convention inherited from the Python endpoint: targetDiff is
  * target_2 - target_1, which is the opposite of `delta_target` elsewhere in
- * WISP. Flagged in ROADMAP_JS_PORT.md as something to unify.
+ * WISP. Flagged in ROADMAP.md as something to unify.
  */
 
 import { smilesToSvg } from "../chem/rdkit.js";

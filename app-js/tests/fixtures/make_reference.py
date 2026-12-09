@@ -26,10 +26,21 @@ RDLogger.DisableLog("rdApp.*")
 
 from standardizer.mol_standardizer import Standardizer
 
-SOURCE = Path("examples/delaney-processed.csv")
+# Paths are resolved from this file, not from the working directory, so the
+# script runs the same from the repository root or from app-js/.
+HERE = Path(__file__).resolve().parent
+APP_JS = HERE.parent.parent
+REPO_ROOT = APP_JS.parent
+SOURCE = REPO_ROOT / "examples/delaney-processed.csv"
+
+# Recorded in the fixture metadata. Relative to the repository, never the
+# absolute path: the fixtures are committed, and an absolute path would
+# bake one machine's home directory into them and change on every run
+# from a different checkout.
+SOURCE_LABEL = SOURCE.relative_to(REPO_ROOT).as_posix()
 SMILES_COLUMN = "smiles"
 N_MOLECULES = 200
-OUTPUT = Path("app-js/tests/fixtures/standardized_delaney.json")
+OUTPUT = HERE / "standardized_delaney.json"
 
 # Exactly the configuration WISP.py constructs.
 COMMON = dict(
@@ -63,7 +74,7 @@ def main() -> None:
     OUTPUT.write_text(
         json.dumps(
             {
-                "source": f"{SOURCE} (first {N_MOLECULES})",
+                "source": f"{SOURCE_LABEL} (first {N_MOLECULES})",
                 "config": ", ".join(f"{k}={v}" for k, v in sorted(COMMON.items())),
                 "records": records,
             },

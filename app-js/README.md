@@ -4,8 +4,8 @@ A client-side port of WISP: upload a dataset, train a model, compute atom-level
 explanations, evaluate them against matched molecular pairs, and view every
 result — entirely in the browser.
 
-See [../ROADMAP_JS_PORT.md](../ROADMAP_JS_PORT.md) for the plan and
-[../FEATURES_TO_PORT.md](../FEATURES_TO_PORT.md) for the behaviour being ported.
+See [ROADMAP.md](ROADMAP.md) for the plan and
+[FEATURES_TO_PORT.md](FEATURES_TO_PORT.md) for the behaviour being ported.
 
 ## Ground rules
 
@@ -42,13 +42,13 @@ so the directory has to be served over HTTP. Any static file server will do;
 this one is just Python's, which the repo already depends on:
 
 ```bash
-make serve_js
+make serve
 ```
 
 Then open <http://localhost:8000/>. To serve it by hand instead:
 
 ```bash
-cd app-js && python3 serve.py
+python3 serve.py
 ```
 
 Deployment is a plain file copy — there is no build artifact to produce.
@@ -146,7 +146,7 @@ There is no test runner, because there is no Node. The tests are classic
 scripts that run in the browser against the same files the app loads:
 
 ```bash
-make serve_js   # or: cd app-js && python3 serve.py
+make serve   # or: python3 serve.py
 ```
 
 `serve.py` is a plain static server that disables caching. That matters in

@@ -2,7 +2,7 @@
  * descriptors.js — RDKit's `Descriptors.descList` in JavaScript.
  *
  * Classic script, dual-loaded. Needs `WISP.descriptorData` (generated from the
- * installed RDKit by app-js/tests/fixtures/make_descriptor_data.py) and a
+ * installed RDKit by tests/fixtures/make_descriptor_data.py) and a
  * `chem` adapter for RDKit itself.
  *
  * ---------------------------------------------------------------------------

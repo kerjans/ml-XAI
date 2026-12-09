@@ -90,7 +90,7 @@ Two consequences worth knowing:
   and the worker loads with `importScripts` — one file, both sides, no build step to keep them
   in sync.
 - ES modules, Web Workers and WebAssembly cannot be loaded from a `file://` URL, so the
-  directory must be served over HTTP. `make serve_js` uses Python's `http.server`; any static
+  directory must be served over HTTP. `make serve` uses Python's `http.server`; any static
   file server works. Deployment is a plain file copy.
 
 ---
@@ -473,7 +473,7 @@ Two things this turned up:
 - **Caching had been lying for a while.** `python3 -m http.server` lets the browser hold ES
   modules, workers and `importScripts` results, so edited files kept running their old versions
   with no visible sign. It had already cost time on the test page twice. `app-js/serve.py` now
-  serves the same files with caching switched off, and `make serve_js` uses it.
+  serves the same files with caching switched off, and `make serve` uses it.
 
 ### Phase 5 — MMP engine ✅ generation done
 

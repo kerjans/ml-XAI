@@ -9,7 +9,7 @@ get in.
 
 Run from the repository root with the `wisp` environment:
 
-    PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_data.py
+    cd app-js && make descriptor_data
 """
 
 import inspect
@@ -22,7 +22,12 @@ from rdkit import RDConfig
 from rdkit.Chem import Crippen, GetPeriodicTable, MolSurf
 from rdkit.Chem.EState import EState_VSA
 
-OUTPUT = Path("app-js/src/shared/descriptor_data.js")
+# Paths are resolved from this file, not from the working directory, so the
+# script runs the same from the repository root or from app-js/.
+HERE = Path(__file__).resolve().parent
+APP_JS = HERE.parent.parent
+REPO_ROOT = APP_JS.parent
+OUTPUT = APP_JS / "src/shared/descriptor_data.js"
 
 # Elements worth carrying constants for: the organic set plus common
 # heteroatoms and metals that turn up in drug-like data.
@@ -115,7 +120,7 @@ def main() -> None:
         " * descriptor_data.js — tables extracted from RDKit.\n"
         " *\n"
         " * GENERATED FILE. Do not edit by hand; regenerate with\n"
-        " *   PYTHONPATH=$PWD python app-js/tests/fixtures/make_descriptor_data.py\n"
+        " *   cd app-js && make descriptor_data\n"
         " *\n"
         " * Contents:\n"
         " *   fragments       85 [name, SMARTS] pairs from FragmentDescriptors.csv,\n"

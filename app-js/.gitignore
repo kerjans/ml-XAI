@@ -1,0 +1,12 @@
+# WISP JS keeps its own ignores, separate from the Python project's.
+
+.DS_Store
+*.DS_STORE
+
+# Local editor and tooling config.
+.claude/
+.vscode/
+
+# Nothing here is built, so there is no output directory to ignore. If you
+# ever vendor a new dependency, commit it along with its checksum in
+# vendor/VENDOR.md rather than fetching it at runtime.

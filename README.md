@@ -9,6 +9,11 @@ WISP enables the quantitative evaluation of explainability methods applied to ma
 * [When Machine Learning Models Learn Chemistry I: Quantifying Explainability with Matched Molecular Pairs](https://chemrxiv.org/engage/chemrxiv/article-details/68c94d769008f1a467e0f1a5)
 * [When Machine Learning Models Learn Chemistry II: Applying WISP to Real-World Examples](https://chemrxiv.org/engage/chemrxiv/article-details/68bb381ea94eede154ed44f8)
 
+> **A JavaScript port of WISP lives in [`app-js/`](app-js/).** It runs entirely
+> in the browser — no server, no Python, no build step — and is a self-contained
+> project with its own README, Makefile and documentation. Nothing in it is
+> needed to run the Python application described below.
+
 **Try out WISP in your browser — no installation required:**
 
 <p align="center">

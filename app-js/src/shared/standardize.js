@@ -8,7 +8,7 @@
  * max_num_atoms=1000, max_num_tautomers=10, include_stereoinfo=False,
  * keep_largest_fragment=True, canonicalize_tautomers=True, normalize=True.
  *
- * What we implement, and why only this much — §7.1 of ROADMAP_JS_PORT.md
+ * What we implement, and why only this much — §7.1 of ROADMAP.md
  * measured each transform over 1800 molecules from six bundled datasets:
  *
  *   largest fragment + neutralise   implemented (RDKit's ChargeParent)
