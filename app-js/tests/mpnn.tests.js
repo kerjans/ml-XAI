@@ -259,6 +259,140 @@
         ok(model.trained, "and the model is marked trained");
     });
 
+    group("mpnn / data-parallel training");
+
+    test("splitEvenly spreads the remainder over the first shards", () => {
+        deepEq(M.splitEvenly([1, 2, 3, 4, 5, 6, 7, 8], 4).map((s) => s.length), [2, 2, 2, 2]);
+        deepEq(M.splitEvenly([1, 2, 3, 4, 5], 3).map((s) => s.length), [2, 2, 1]);
+        deepEq(M.splitEvenly([1, 2], 4).map((s) => s.length), [1, 1, 0, 0], "more shards than items");
+        // Nothing is lost or duplicated, which is what makes the averaged
+        // gradient the gradient of the whole batch.
+        const items = [1, 2, 3, 4, 5, 6, 7];
+        deepEq(M.splitEvenly(items, 3).flat(), items);
+    });
+
+    /**
+     * A gradient worker that runs in this thread.
+     *
+     * The real one lives in src/workers/grad.worker.js and talks over
+     * postMessage; trainParallel only ever calls these four methods, so the
+     * orchestration is testable without spawning anything.
+     */
+    function fakeWorker(graphs, targets, opts) {
+        const model = new M.MPNN(opts);
+        const grads = model.parameters().map((p) => new Float32Array(p.length));
+        let ys = targets;
+        return {
+            setTargets: (t) => {
+                ys = t;
+                return Promise.resolve();
+            },
+            step: ({ params, indices }) => {
+                model.parameters().forEach((p, i) => p.set(params[i]));
+                const slice = indices.map((i) => graphs[i]);
+                const batchY = Float64Array.from(indices, (i) => ys[i]);
+                for (const g of grads) g.fill(0);
+                const cache = model.forward(M.batchGraphs(slice), true);
+                const loss = model.backward(cache, batchY, grads);
+                return Promise.resolve({
+                    grads: grads.map((g) => g.slice()),
+                    loss,
+                    n: slice.length,
+                    batchMean: cache.bnCache ? cache.bnCache.mean : null,
+                    batchVar: cache.bnCache ? cache.bnCache.varr : null,
+                });
+            },
+            predict: ({ params, indices, bnMean, bnVar }) => {
+                model.parameters().forEach((p, i) => p.set(params[i]));
+                if (bnMean) model.bnMean.set(bnMean);
+                if (bnVar) model.bnVar.set(bnVar);
+                model.targetMean = 0;
+                model.targetStd = 1;
+                return Promise.resolve(model.predictGraphs(indices.map((i) => graphs[i])));
+            },
+        };
+    }
+
+    /** n chains of 2..n+1 atoms, target proportional to size. */
+    function chainSet(n) {
+        const graphs = [];
+        const targets = [];
+        for (let k = 0; k < n; k++) {
+            const size = 2 + (k % 8);
+            const atoms = [];
+            const bonds = [];
+            for (let i = 0; i < size; i++) {
+                atoms.push({
+                    z: 6, totalDegree: 2, charge: 0, chiralTag: 0, totalNumHs: 2,
+                    hybridization: "SP3", aromatic: false, mass: 12,
+                });
+                if (i) bonds.push({ a: i - 1, b: i, order: 1, conjugated: false, inRing: false, stereo: 0 });
+            }
+            graphs.push(M.molGraph({ atoms, bonds }));
+            targets.push(size * 2);
+        }
+        return { graphs, targets };
+    }
+
+    test("one worker reproduces single-threaded training closely", async () => {
+        const { graphs, targets } = chainSet(48);
+        const opts = { hidden: 8, ffnHidden: 8, depth: 3, epochs: 6, batchSize: 16, seed: 4, valFraction: 0.25 };
+        const serial = M.train(graphs, targets, opts);
+        const parallel = await M.trainParallel(graphs, targets, opts, [fakeWorker(graphs, targets, opts)]);
+        // With a single shard the batches are identical, so only float
+        // summation order can differ.
+        close(parallel.bestValLoss, serial.bestValLoss, 1e-6, "same validation loss");
+    });
+
+    test("sharding keeps the loss falling", async () => {
+        const { graphs, targets } = chainSet(64);
+        const opts = { hidden: 8, ffnHidden: 8, depth: 3, epochs: 12, batchSize: 16, seed: 4, valFraction: 0.25 };
+        const workers = [0, 1, 2, 3].map(() => fakeWorker(graphs, targets, opts));
+        const model = await M.trainParallel(graphs, targets, opts, workers);
+        const first = model.history[0].trainLoss;
+        const last = model.history[model.history.length - 1].trainLoss;
+        ok(last < first, `loss fell from ${first.toFixed(4)} to ${last.toFixed(4)} across 4 shards`);
+    });
+
+    test("workers are fitted against standardised targets", async () => {
+        // Targets in the thousands: a worker given the raw values would train
+        // against a scale the model never predicts in, and the loss would sit
+        // where it started. This is the bug that shipped once.
+        const { graphs } = chainSet(48);
+        const targets = graphs.map((g, i) => 1000 + i * 50);
+        const opts = { hidden: 8, ffnHidden: 8, depth: 3, epochs: 10, batchSize: 16, seed: 4, valFraction: 0.25 };
+        const workers = [0, 1].map(() => fakeWorker(graphs, targets, opts));
+        const model = await M.trainParallel(graphs, targets, opts, workers);
+        ok(model.history[0].trainLoss < 100, "loss is in standardised units, not raw");
+        const out = model.predictGraphs(graphs);
+        ok(Math.max(...out) > 500, `predictions return to the target scale, got ${out[0].toFixed(0)}`);
+    });
+
+    test("running variance includes the spread between shards", () => {
+        // Two shards whose members are identical within a shard but far apart
+        // between them: every within-shard variance is 0, so averaging them
+        // would report zero variance for a batch that plainly has some.
+        const model = new M.MPNN({ hidden: 1, ffnHidden: 1, depth: 3, batchNorm: true, seed: 1 });
+        model.bnMomentum = 1; // take the batch statistics outright
+        M.combineRunningStats(model, [
+            { n: 4, mean: Float32Array.from([0]), varr: Float32Array.from([0]) },
+            { n: 4, mean: Float32Array.from([10]), varr: Float32Array.from([0]) },
+        ]);
+        close(model.bnMean[0], 5, 1e-5, "mean is the weighted average");
+        // Values are four 0s and four 10s: mean 5, variance 25.
+        close(model.bnVar[0], 25, 1e-4, "variance is not zero");
+    });
+
+    test("one shard reduces to the plain batch statistics", () => {
+        const model = new M.MPNN({ hidden: 1, ffnHidden: 1, depth: 3, batchNorm: true, seed: 1 });
+        model.bnMomentum = 1;
+        M.combineRunningStats(model, [
+            { n: 8, mean: Float32Array.from([2]), varr: Float32Array.from([3]) },
+        ]);
+        close(model.bnMean[0], 2, 1e-6);
+        close(model.bnVar[0], 3, 1e-6, "nothing is added when there is nothing between");
+    });
+
     test("predictions come back in the original target units", () => {
         const graphs = [];
         const targets = [];

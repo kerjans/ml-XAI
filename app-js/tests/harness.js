@@ -20,18 +20,43 @@
         currentGroup = name;
     };
 
+    /**
+     * Tests still in flight.
+     *
+     * A test may return a promise, and the parallel-training ones do. Without
+     * tracking those, an async test that rejects would be recorded as a pass
+     * — the throw happens long after `fn()` has returned. `settle()` is what
+     * the runner waits on before reporting.
+     * @type {Promise<any>[]}
+     */
+    const pending = [];
+
     scope.test = function test(name, fn) {
-        try {
-            fn();
-            results.push({ name, group: currentGroup, ok: true, error: null });
-        } catch (err) {
+        const record = (err) =>
             results.push({
                 name,
                 group: currentGroup,
-                ok: false,
-                error: err && err.message ? err.message : String(err),
+                ok: !err,
+                error: err ? (err.message ? err.message : String(err)) : null,
             });
+
+        let out;
+        try {
+            out = fn();
+        } catch (err) {
+            record(err);
+            return;
         }
+        if (out && typeof out.then === "function") {
+            pending.push(out.then(() => record(null), record));
+        } else {
+            record(null);
+        }
+    };
+
+    /** Resolves once every async test has finished. */
+    scope.settle = function settle() {
+        return Promise.all(pending);
     };
 
     scope.ok = function ok(value, message) {
