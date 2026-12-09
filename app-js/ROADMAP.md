@@ -692,6 +692,54 @@ The evaluation points had to start carrying their molecule: the worker emitted o
 work — the panel checks for the SMILES and simply does not attach a card when it is absent,
 rather than showing an empty one.
 
+### Phase 8a — a chemprop-style D-MPNN ✅ done (not wired into the pipeline)
+
+`src/shared/mpnn.js` is a port of the model `WISP/chemprop.py` builds: chemprop 2.2.0 with
+every default left alone — `BondMessagePassing` (d_h 300, depth 3, ReLU), `MeanAggregation`,
+`RegressionFFN` (300→300→1), batch norm on, MSE, Adam under chemprop's Noam-like schedule, an
+80/20 split with the best-validation epoch kept. Shapes were read out of the installed package,
+not recalled: `W_i` 300×86 without bias, `W_h` 300×300 without bias, `W_o` 300×372 with bias.
+
+Messages live on directed bonds, and the message into `u→v` excludes what came back from `v` —
+the reverse-edge subtraction that makes it a *directed* MPNN. Gradients are written by hand;
+there is no autograd here, because the architecture is fixed and a tape would be more code and
+slower.
+
+**The architecture is exactly right.** Giving both implementations the same weights and the
+same molecules, the forward pass agrees with chemprop to **2.6 × 10⁻⁸** — float32 round-off.
+That check (`tests/mpnn-parity.html`, "network alone") is what pins the message recursion, the
+reverse-edge subtraction, the readout, the aggregation and the batch norm. The backward pass is
+checked against finite differences on every tensor, skipping the points where a step crosses a
+ReLU kink and no derivative exists.
+
+**The featurisation is not exactly right, and cannot be.** Three of chemprop's inputs are not
+in RDKit.js's molecule JSON. Ring membership is recoverable from `atomRings`; the other two are
+perceived:
+
+| | agreement with RDKit |
+|---|---|
+| atomic number, degree, charge, hydrogens, mass, aromaticity, ring membership | exact |
+| hybridization | **96.3%** |
+| bond conjugation | **91.6%** |
+
+Those feed a 3 × 10⁻³ difference in the output. The hybridization rule is the one
+`gasteiger.js` already arrived at — steric number, then promotion to SP2 for a conjugated
+lone-pair atom next to a carbon or aromatic neighbour. Two bugs found on the way: implicit
+hydrogens were missing from the bond-order sum, which turned every methyl carbon into SP3D
+(hybridization was 68% before that), and promotion was missing entirely.
+
+**Trained weights will not match chemprop's**, and no amount of care would change that:
+PyTorch's RNG cannot be reproduced in a browser, so the two never start from the same
+initialisation. Only the architecture and the featurisation are checkable, and both are.
+
+**Why it is not in the model search.** Measured on this machine, chemprop's exact defaults cost
+**4.0 s per epoch per 500 molecules** — about **445 s** for a 50-epoch run over delaney's 1109.
+Python does 5-fold cross-validation on top of that, which would be over half an hour. Worse,
+atom attribution calls the model ~82,000 times per run, and a D-MPNN at that price is not a
+model you can attribute by mutation. So the module is complete and verified but deliberately
+left out of the automatic search; wiring it in needs a decision about what it would be *for*,
+not more code. At d_h 64 an epoch is 0.26 s, which is a usable setting for experimenting.
+
 ### Phase 7 — Parity harness ✅ done
 
 The fidelity claims above were each checkable before this, but only one page at a time, in five

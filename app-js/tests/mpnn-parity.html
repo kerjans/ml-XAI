@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — D-MPNN parity</title>
+    <link rel="stylesheet" href="parity.css">
+    <style>
+        .cols { column-width: 230px; font-size: 12px; }
+        .dim { opacity: .65; }
+    </style>
+</head>
+
+<body>
+    <h1>D-MPNN parity against chemprop</h1>
+    <p class="sub">
+        Checks <code>src/shared/mpnn.js</code> against <code>chemprop 2.2.0</code> — the
+        library <code>WISP/chemprop.py</code> uses, with the same defaults.
+        Training cannot be compared run-for-run, since PyTorch's RNG is not reproducible in a
+        browser and the two will never initialise alike. What is compared instead is what
+        actually pins the architecture: <strong>the same weights and the same molecules must
+        give the same output</strong>. The reference network is narrow (d_h 16) because the
+        message recursion, the reverse-edge subtraction, the readout and the batch norm do not
+        depend on the width — and at chemprop's 300 the weights alone would be a 7.5 MB fixture.
+        Featurisation is checked separately, element by element, including the three inputs
+        RDKit.js does not expose and the port has to infer.
+        Part of the <a href="parity.html">parity suite</a>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="parity-harness.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/ingest.js"></script>
+    <script src="../src/shared/descriptor_data.js"></script>
+    <script src="../src/shared/mpnn.js"></script>
+
+    <script>
+        const suite = new ParitySuite("mpnn", "chemprop 2.2.0, same weights");
+
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            const ref = await (
+                await fetch("fixtures/mpnn_reference.json?t=" + Date.now(), { cache: "no-store" })
+            ).json();
+
+            const M = WISP.mpnn;
+
+            // ---------- featurisation, element by element
+            const atomRows = [];
+            const bondRows = [];
+            let hybridHits = 0, hybridTotal = 0;
+            let conjHits = 0, conjTotal = 0;
+            let ringHits = 0, ringTotal = 0;
+            let degreeHits = 0, hsHits = 0, massMax = 0, atomTotal = 0;
+            const hybridMisses = new Map();
+
+            for (const entry of ref.molecules) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(entry.smiles);
+                    if (!mol || !mol.is_valid()) continue;
+                    const read = M.readMolecule(JSON.parse(mol.get_json()));
+                    if (!read) continue;
+
+                    read.atoms.forEach((a, i) => {
+                        const want = entry.atoms[i];
+                        if (!want) return;
+                        atomTotal++;
+                        hybridTotal++;
+                        if (a.hybridization === want.hybridization) hybridHits++;
+                        else {
+                            const key = `${want.hybridization} -> ${a.hybridization}`;
+                            hybridMisses.set(key, (hybridMisses.get(key) || 0) + 1);
+                        }
+                        if (a.totalDegree === want.totalDegree) degreeHits++;
+                        if (a.totalNumHs === want.totalNumHs) hsHits++;
+                        massMax = Math.max(massMax, Math.abs(a.mass - want.mass));
+                    });
+
+                    read.bonds.forEach((b, i) => {
+                        const want = entry.bonds[i];
+                        if (!want) return;
+                        conjTotal++;
+                        ringTotal++;
+                        if (b.conjugated === want.conjugated) conjHits++;
+                        if (b.inRing === want.inRing) ringHits++;
+                    });
+
+                    // The full feature matrices, as chemprop's featurizer built them.
+                    const graph = M.molGraph(read);
+                    const wantV = entry.V.flat();
+                    const wantE = [];
+                    // chemprop lists directed edges in the same order: both
+                    // directions of bond 0, then bond 1, and so on.
+                    for (const row of entry.E) wantE.push(...row);
+                    atomRows.push({ smiles: entry.smiles, got: Array.from(graph.V), want: wantV });
+                    bondRows.push({ smiles: entry.smiles, got: Array.from(graph.E), want: wantE });
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            // Hybridization and conjugation are perceived, not read: RDKit.js
+            // exposes neither. They are therefore scored as match rates
+            // against a floor rather than as equality — the same treatment the
+            // charge-derived descriptors get — so the suite still catches a
+            // regression without pretending to an exactness that is not there.
+            const matchRate = (rows) => {
+                let hits = 0;
+                let total = 0;
+                for (const r of rows) {
+                    for (let i = 0; i < r.want.length; i++) {
+                        total++;
+                        if (Math.abs(r.got[i] - r.want[i]) <= 1e-6) hits++;
+                    }
+                }
+                return [hits, total];
+            };
+            const [aHits, aTotal] = matchRate(atomRows);
+            const [bHits, bTotal] = matchRate(bondRows);
+            suite.checkRate("atom feature entries matching", aHits, aTotal, 0.99);
+            suite.checkRate("bond feature entries matching", bHits, bTotal, 0.985);
+            suite.checkRate("hybridization perceived correctly", hybridHits, hybridTotal, 0.95);
+            suite.checkRate("bond conjugation perceived correctly", conjHits, conjTotal, 0.9);
+            suite.checkRate("bond ring membership", ringHits, ringTotal, 1);
+            suite.checkRate("total degree", degreeHits, atomTotal, 1);
+            suite.checkRate("total number of hydrogens", hsHits, atomTotal, 1);
+            suite.check("worst atomic mass difference", massMax, 0, 1e-4);
+
+            // ---------- forward pass with chemprop's own weights
+            const dh = ref.d_h;
+            const model = new M.MPNN({ hidden: dh, ffnHidden: dh, depth: 3, batchNorm: true });
+            const load = (name, target) => target.set(Float32Array.from(ref.weights[name]));
+            load("W_i", model.W_i);
+            load("W_h", model.W_h);
+            load("W_o", model.W_o);
+            load("b_o", model.b_o);
+            load("W1", model.W1);
+            load("b1", model.b1);
+            load("W2", model.W2);
+            load("b2", model.b2);
+            load("bn_gamma", model.bnGamma);
+            load("bn_beta", model.bnBeta);
+            load("bn_mean", model.bnMean);
+            load("bn_var", model.bnVar);
+
+            const graphs = [];
+            const kept = [];
+            for (let i = 0; i < ref.molecules.length; i++) {
+                const entry = ref.molecules[i];
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(entry.smiles);
+                    if (!mol || !mol.is_valid()) continue;
+                    const read = M.readMolecule(JSON.parse(mol.get_json()));
+                    if (!read) continue;
+                    graphs.push(M.molGraph(read));
+                    kept.push(i);
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            const cache = model.forward(M.batchGraphs(graphs), false);
+            // Not exact, and cannot be: it inherits the featurisation gap
+            // above. The size of the gap is the point — a few parts per
+            // thousand on the output, from a few percent of atoms being given
+            // the wrong hybridization.
+            suite.checkSeries(
+                "end to end: our features, our network",
+                Array.from(cache.OUT),
+                kept.map((i) => ref.predictions[i]),
+                1e-2
+            );
+
+            // The check that isolates the architecture. Feeding chemprop's own
+            // feature matrices through our forward pass removes featurisation
+            // from the question entirely: whatever is left is the network.
+            const exact = ref.molecules.map((entry) => ({
+                nAtoms: entry.V.length,
+                nEdges: entry.E.length,
+                V: Float32Array.from(entry.V.flat()),
+                E: Float32Array.from(entry.E.flat()),
+                src: Int32Array.from(entry.edge_index[0]),
+                dst: Int32Array.from(entry.edge_index[1]),
+                rev: Int32Array.from(entry.rev_edge_index),
+            }));
+            const exactCache = model.forward(M.batchGraphs(exact), false);
+            suite.checkSeries(
+                "network alone: chemprop's features, our network",
+                Array.from(exactCache.OUT),
+                ref.predictions,
+                1e-5
+            );
+
+            suite.note(
+                `chemprop ${ref.chemprop_version}; reference network d_h=${ref.d_h}, depth 3, ` +
+                `batch norm on. ${graphs.length} molecules.`
+            );
+            suite.note(
+                "Training is deliberately not compared: PyTorch's RNG cannot be reproduced here, " +
+                "so the two never start from the same weights."
+            );
+            suite.note(
+                `Hybridization ${((hybridHits / hybridTotal) * 100).toFixed(1)}% and conjugation ` +
+                `${((conjHits / conjTotal) * 100).toFixed(1)}% are perceived rather than read, ` +
+                "because RDKit.js exposes neither. Everything else in the featurisation is exact, " +
+                "and the network itself matches to float32 round-off."
+            );
+            suite.publish(out);
+
+            if (hybridMisses.size) {
+                const h = document.createElement("h2");
+                h.textContent = "hybridization disagreements";
+                out.appendChild(h);
+                const d = document.createElement("div");
+                d.className = "cols dim";
+                d.textContent = Array.from(hybridMisses.entries())
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([k, n]) => `${k} (${n})`)
+                    .join(", ");
+                out.appendChild(d);
+            }
+        })().catch((err) => suite.fail(document.getElementById("out"), err));
+    </script>
+</body>
+
+</html>

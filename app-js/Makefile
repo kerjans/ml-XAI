@@ -63,5 +63,11 @@ descriptor_data:
 descriptor_docs:
 	$(FIXTURE_ENV) python $(FIXTURES)/make_descriptor_docs.py
 
-.PHONY: serve serve_repo check_vendor fixtures descriptor_data descriptor_docs \
+# Weights and forward-pass output from a real chemprop MPNN, which is what
+# pins the D-MPNN port's architecture. Not part of `fixtures`: it is large and
+# only matters when the network changes.
+mpnn_reference:
+	$(FIXTURE_ENV) python $(FIXTURES)/make_mpnn_reference.py
+
+.PHONY: serve serve_repo check_vendor fixtures descriptor_data descriptor_docs mpnn_reference \
 	fixture_standardize fixture_descriptors fixture_mmp fixture_wisp
