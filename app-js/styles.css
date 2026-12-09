@@ -130,6 +130,8 @@ select:focus {
 }
 
 .checkbox-row {
+    /* The anchor for the timer tooltip above. */
+    position: relative;
     justify-content: flex-start;
     gap: 8px;
     margin: 4px 0 18px;
@@ -577,10 +579,43 @@ ul.gallery > li .mol-id {
     transition: opacity .3s;
 }
 
-.tooltip:hover .tooltip-text {
+.tooltip:hover .tooltip-text,
+.tooltip:focus-within .tooltip-text {
     visibility: visible;
     opacity: 1;
 }
+
+/*
+ * The clock beside "Include graph network". The option is on by default and
+ * is the slowest thing the app does, so it is worth a warning that reads
+ * before the run starts rather than after.
+ */
+.tooltip.timer {
+    display: inline-flex;
+    align-items: center;
+    color: #ffd27f;
+    opacity: 1;
+}
+
+/*
+ * The sidebar scrolls (`overflow: auto`), so it clips anything hanging past
+ * its edge. The shared tooltip hangs off its icon, which is fine for the
+ * column labels but not for a 13px clock halfway along a row — it was cut off
+ * whichever side it opened on. This one is anchored to the row instead and
+ * spans it, so it always fits inside the column.
+ */
+.tooltip.timer { position: static; }
+
+.tooltip.timer .tooltip-text {
+    left: 0;
+    right: 0;
+    width: auto;
+    bottom: calc(100% + 8px);
+    text-align: left;
+    line-height: 1.45;
+}
+
+.checkbox-row .tooltip.timer { margin-left: 2px; }
 
 #overlay {
     position: fixed;

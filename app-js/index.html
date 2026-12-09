@@ -93,12 +93,23 @@
                     <select id="target-column"></select>
                 </div>
 
-                <label class="checkbox-row" for="skip_aa">Skip Atom Attributions
-                    <input type="checkbox" id="skip_aa">
-                </label>
-
-                <label class="checkbox-row" for="use_gnn"
-                       title="Adds a chemprop-style graph network to the model search. It is the slowest candidate by far.">Include graph network
+                <label class="checkbox-row" for="use_gnn">Include graph network
+                    <span class="tooltip timer" aria-label="This option is slow">
+                        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+                            <circle cx="8" cy="9" r="5.6" fill="none" stroke="currentColor"
+                                    stroke-width="1.4"></circle>
+                            <path d="M8 5.8V9l2.3 1.6" fill="none" stroke="currentColor"
+                                  stroke-width="1.4" stroke-linecap="round"></path>
+                            <path d="M6.2 1.8h3.6" fill="none" stroke="currentColor"
+                                  stroke-width="1.4" stroke-linecap="round"></path>
+                        </svg>
+                        <span class="tooltip-text">Trains a graph neural network as an extra
+                            candidate. By far the slowest part of a run, and CPU-intensive on
+                            every core: <b>allow up to ~10 minutes per 1000 compounds</b>.
+                            Large molecules and machines with few cores are slower; small
+                            molecules on a fast machine take well under a minute.
+                            Untick to skip it.</span>
+                    </span>
                     <input type="checkbox" id="use_gnn" checked>
                 </label>
 

@@ -187,7 +187,6 @@ export function currentSelection() {
     const targetCol = /** @type {HTMLSelectElement} */ (el("target-column")).value;
     const idCol = /** @type {HTMLSelectElement} */ (el("id-column")).value;
     const name = /** @type {HTMLInputElement} */ (el("name-column")).value;
-    const skip = /** @type {HTMLInputElement} */ (el("skip_aa")).checked;
     const gnn = /** @type {HTMLInputElement} */ (el("use_gnn"));
 
     if (!currentText || !smilesCol || !targetCol) return null;
@@ -199,7 +198,11 @@ export function currentSelection() {
             smilesCol,
             targetCol,
             idCol,
-            skipAtomAttributions: skip,
+            // Attributions are computed on demand now, a page at a time, so
+            // there is nothing to skip. The worker still honours the flag:
+            // tests/bench-endpoints.html sets it to compare model families
+            // without paying for attributions it never looks at.
+            skipAtomAttributions: false,
             useGnn: gnn ? gnn.checked : true,
         },
     };
