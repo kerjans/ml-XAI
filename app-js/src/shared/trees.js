@@ -480,8 +480,61 @@
         return out;
     };
 
+    // ------------------------------------------------- (de)serialisation
+
+    /**
+     * A model, reduced to what prediction needs.
+     *
+     * The binning carries `bins`, the discretised *training* matrix, which can
+     * be megabytes and is useless once the trees are grown — only the
+     * thresholds are needed to bin new rows. Dropping it is what makes a model
+     * cheap enough to post to another worker.
+     *
+     * @param {any} model
+     * @returns {object}
+     */
+    function serializeModel(model) {
+        const binning = model.binning;
+        const slim = binning
+            ? {
+                  nBins: binning.nBins,
+                  thresholds: binning.thresholds,
+                  cols: binning.cols,
+                  maxBins: binning.maxBins,
+                  rows: 0,
+                  bins: null,
+              }
+            : null;
+
+        return {
+            kind: model instanceof HistGradientBoostingRegressor ? "hgb" : "forest",
+            binning: slim,
+            trees: model.trees,
+            baseline: model.baseline === undefined ? 0 : model.baseline,
+            classifier: Boolean(model.classifier),
+        };
+    }
+
+    /**
+     * Rebuild a model from `serializeModel` output. The result can predict but
+     * not be refitted, which is all a worker doing attribution needs.
+     * @param {object} data
+     */
+    function deserializeModel(data) {
+        const model =
+            data.kind === "hgb"
+                ? new HistGradientBoostingRegressor()
+                : new RandomForest({ classifier: data.classifier });
+        model.binning = data.binning;
+        model.trees = data.trees;
+        if (data.kind === "hgb") model.baseline = data.baseline;
+        return model;
+    }
+
     WISP.trees = {
         MAX_BINS,
+        serializeModel,
+        deserializeModel,
         binFeatures,
         applyBinning,
         buildSparseIndex,

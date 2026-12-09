@@ -48,7 +48,7 @@ make serve_js
 Then open <http://localhost:8000/>. To serve it by hand instead:
 
 ```bash
-cd app-js && python3 -m http.server 8000
+cd app-js && python3 serve.py
 ```
 
 Deployment is a plain file copy — there is no build artifact to produce.
@@ -110,8 +110,14 @@ There is no test runner, because there is no Node. The tests are classic
 scripts that run in the browser against the same files the app loads:
 
 ```bash
-make serve_js   # or: cd app-js && python3 -m http.server 8000
+make serve_js   # or: cd app-js && python3 serve.py
 ```
+
+`serve.py` is a plain static server that disables caching. That matters in
+development: ES modules, classic workers and `importScripts` all sit behind
+the browser cache, so an edited file can keep running its old version with no
+visible sign. A deployed copy needs no server of its own — it is a file copy
+to any static host.
 
 - <http://localhost:8000/tests/> — **104 unit tests** over ingest, the worker
   protocol, molblock editing, standardization and featurization. No RDKit: the
@@ -183,6 +189,7 @@ src/
   shared/descriptors.js RDKit's descList, ported
   shared/gasteiger.js   Gasteiger-Marsili partial charges
   shared/attribution.js mutation-based atom attributions
+serve.py                static server with caching disabled
   shared/descriptor_data.js  GENERATED tables; do not edit
   chem/rdkit.js         RDKit loader + depiction helper (main thread)
   state/db.js           IndexedDB wrapper, replaces the per-job working_dir

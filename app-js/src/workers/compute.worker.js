@@ -519,6 +519,69 @@ function makeSmilesPredictor(trained, onPredicted) {
     };
 }
 
+// ------------------------------------------------------------- delegation
+
+let delegateSeq = 0;
+/** @type {Map<number, {resolve: Function, reject: Function}>} */
+const pendingDelegations = new Map();
+
+/**
+ * Ask the main thread to run something on the *other* pool workers.
+ *
+ * A job holds one worker for its entire life, so the idle workers are
+ * unreachable from here without going through the thread that owns them.
+ * Resolves to null when nothing was free to help, which callers treat as
+ * "do it locally".
+ *
+ * @param {any} payload
+ * @returns {Promise<any>}
+ */
+function delegate(payload) {
+    const requestId = ++delegateSeq;
+    return new Promise((resolve, reject) => {
+        pendingDelegations.set(requestId, { resolve, reject });
+        self.postMessage({ type: WISP.RES.DELEGATE, requestId, payload });
+    });
+}
+
+/**
+ * Attribute one slice of molecules with a model that was trained elsewhere.
+ * This is what the idle workers run.
+ */
+function attributeSlice(payload) {
+    const model = WISP.trees.deserializeModel(payload.model);
+    const block = featureSet.blocks[payload.featureName];
+    if (!block) throw new Error("Unknown feature block: " + payload.featureName);
+
+    const BATCH = 1000;
+    const predict = (smilesList) => {
+        /** @type {Map<string, number>} */
+        const out = new Map();
+        for (let start = 0; start < smilesList.length; start += BATCH) {
+            const slice = smilesList.slice(start, start + BATCH);
+            const rows = [];
+            const keep = [];
+            for (const smiles of slice) {
+                const row = block.compute(smiles);
+                if (row) {
+                    rows.push(row);
+                    keep.push(smiles);
+                }
+            }
+            if (!rows.length) continue;
+            const predictions = model.predict(WISP.ml.fromRows(rows));
+            keep.forEach((smiles, i) => out.set(smiles, predictions[i]));
+        }
+        return out;
+    };
+
+    const attributions = WISP.attribution.attributeMolecules(payload.molecules, chem, predict, {
+        chunkSize: 128,
+    });
+    // Float64Array survives structured clone; plain arrays keep it simple.
+    return attributions.map((row) => Array.from(row));
+}
+
 // --------------------------------------------------------------- pipeline
 
 async function runJob(id, payload) {
@@ -587,27 +650,44 @@ async function runJob(id, payload) {
         log(id, `up to ~${totalAtoms * 11} mutant predictions`);
 
         const attrStart = Date.now();
-        let predicted = 0;
-        const predictSmiles = makeSmilesPredictor(trained, (n) => {
-            predicted += n;
-        });
+        const slim = mols.map((m) => ({ smiles: m.smiles, atoms: m.atoms }));
+        let attributions = null;
 
-        const attributions = WISP.attribution.attributeMolecules(
-            mols.map((m) => ({ smiles: m.smiles, atoms: m.atoms })),
-            chem,
-            predictSmiles,
-            {
+        // Prefer the idle pool workers: this stage dominates the runtime and
+        // splits cleanly by molecule.
+        try {
+            const delegated = await delegate({
+                kind: "attribute",
+                model: WISP.trees.serializeModel(trained.model),
+                featureName: trained.best.feature,
+                molecules: slim,
+            });
+            if (delegated && delegated.attributions) {
+                attributions = delegated.attributions.map((row) => Float64Array.from(row));
+                log(id, `attributed across ${delegated.workers} worker(s)`);
+            }
+        } catch (err) {
+            log(id, `parallel attribution unavailable (${err.message}); running locally`, "out");
+        }
+
+        let predicted = 0;
+        if (!attributions) {
+            const predictSmiles = makeSmilesPredictor(trained, (n) => {
+                predicted += n;
+            });
+            attributions = WISP.attribution.attributeMolecules(slim, chem, predictSmiles, {
                 chunkSize: 128,
                 onProgress: (done, total) =>
                     report(id, stages[2], 0.45 + 0.18 * (done / Math.max(1, total))),
-            }
-        );
+            });
+        }
 
         const normalized = WISP.attribution.normalizeByGlobalStd(attributions);
         log(
             id,
-            `${predicted} prediction(s) over ${((Date.now() - attrStart) / 1000).toFixed(1)}s; ` +
-                `normalised by sigma = ${normalized.std.toFixed(4)}`
+            `attributions in ${((Date.now() - attrStart) / 1000).toFixed(1)}s` +
+                (predicted ? ` (${predicted} predictions)` : "") +
+                `; normalised by sigma = ${normalized.std.toFixed(4)}`
         );
 
         heatmaps = mols.map((m, i) => ({
@@ -703,7 +783,25 @@ async function runJob(id, payload) {
 // ---------------------------------------------------------------- dispatch
 
 self.onmessage = async (ev) => {
-    const { id, kind, payload } = ev.data || {};
+    const data = ev.data || {};
+
+    // A reply to something this worker delegated; not a request.
+    //
+    // The truthiness check matters: ordinary requests carry no `type`, so if
+    // WISP.DELEGATE_RESULT were ever undefined this guard would match every
+    // message and the worker would answer none of them. A stale cached copy of
+    // protocol.js did exactly that.
+    if (data.type && data.type === WISP.DELEGATE_RESULT) {
+        const pending = pendingDelegations.get(data.requestId);
+        if (pending) {
+            pendingDelegations.delete(data.requestId);
+            if (data.error) pending.reject(new Error(data.error));
+            else pending.resolve(data.payload);
+        }
+        return;
+    }
+
+    const { id, kind, payload } = data;
     try {
         if (!RDKit) throw new Error("RDKit is not ready yet.");
 
@@ -714,6 +812,8 @@ self.onmessage = async (ev) => {
             result = guessColumns(payload);
         } else if (kind === WISP.REQ.VALIDATE_SELECTION) {
             result = validateSelection(payload);
+        } else if (kind === WISP.REQ.ATTRIBUTE) {
+            result = attributeSlice(payload);
         } else if (kind === WISP.REQ.RUN_JOB) {
             result = await runJob(id, payload);
         } else {

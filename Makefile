@@ -5,7 +5,7 @@ run_app:
 # ES modules, Web Workers and WebAssembly cannot load from a file:// URL, so a
 # plain HTTP file server is required. No Node, no bundler, no build step.
 serve_js:
-	cd app-js && python3 -m http.server 8000
+	cd app-js && python3 serve.py
 
 # Verify the committed vendored dependencies against vendor/VENDOR.md.
 check_vendor:

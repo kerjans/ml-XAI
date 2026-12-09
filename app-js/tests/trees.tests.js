@@ -169,6 +169,57 @@
         deepEq(Array.from(a), Array.from(b));
     });
 
+    group("trees / serialisation");
+
+    test("a round-tripped boosting model predicts identically", () => {
+        const { X, y } = sparseProblem(100, 40, 21);
+        const model = new trees.HistGradientBoostingRegressor({ maxIter: 20, seed: 1 }).fit(X, y);
+        const clone = trees.deserializeModel(
+            JSON.parse(JSON.stringify(trees.serializeModel(model), replacer), reviver)
+        );
+        deepEq(Array.from(clone.predict(X)), Array.from(model.predict(X)));
+    });
+
+    test("a round-tripped forest predicts identically", () => {
+        const { X, y } = sparseProblem(80, 30, 22);
+        const model = new trees.RandomForest({ nEstimators: 10, seed: 1 }).fit(X, y);
+        const clone = trees.deserializeModel(
+            JSON.parse(JSON.stringify(trees.serializeModel(model), replacer), reviver)
+        );
+        deepEq(Array.from(clone.predict(X)), Array.from(model.predict(X)));
+    });
+
+    test("a classifier keeps returning probabilities after a round trip", () => {
+        const { X } = sparseProblem(60, 20, 23);
+        const labels = [];
+        for (let i = 0; i < X.rows; i++) labels.push(X.data[i * X.cols]);
+        const model = new trees.RandomForest({ nEstimators: 8, seed: 1, classifier: true }).fit(X, labels);
+        const clone = trees.deserializeModel(trees.serializeModel(model));
+        deepEq(Array.from(clone.predict(X)), Array.from(model.predict(X)));
+        ok(typeof clone.predictClasses === "function", "hard labels still available");
+    });
+
+    test("serialising drops the training bins", () => {
+        const { X, y } = sparseProblem(60, 20, 24);
+        const model = new trees.HistGradientBoostingRegressor({ maxIter: 5, seed: 1 }).fit(X, y);
+        const data = trees.serializeModel(model);
+        eq(data.binning.bins, null, "the discretised training matrix is not shipped");
+        ok(data.binning.thresholds.length > 0, "but the thresholds are");
+    });
+
+    /** JSON has no typed arrays; these keep the round-trip test honest. */
+    function replacer(key, value) {
+        if (value instanceof Float64Array || value instanceof Uint8Array) {
+            return { __ta: value.constructor.name, v: Array.from(value) };
+        }
+        return value;
+    }
+    function reviver(key, value) {
+        if (value && value.__ta === "Float64Array") return Float64Array.from(value.v);
+        if (value && value.__ta === "Uint8Array") return Uint8Array.from(value.v);
+        return value;
+    }
+
     test("predictions generalise to unseen rows", () => {
         const { X, y } = sparseProblem(160, 40, 11);
         const { train, test } = ml.trainTestSplit(X.rows, 6);

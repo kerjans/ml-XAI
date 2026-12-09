@@ -440,10 +440,39 @@ fixed `0.7` for classification, weight clipping, and the `< 2` atom skip.
 with 14,731 heavy atoms means up to ~162,000 mutant predictions. Mutants are deduplicated before
 featurization, since the same local change recurs constantly across a dataset.
 
-One deliberate deferral: the roadmap called for spreading this across the worker pool, but the
-trained model lives in a single worker and serialising it to the others is its own piece of
-work. The stage is chunked and reports progress, so it is responsive; it is not yet parallel.
-That is the single biggest remaining performance lever in the port.
+### Phase 4b — parallel attribution ✅ done
+
+A job occupies one pool worker for its whole life, so while attribution ground through 80% of
+the runtime the other three workers sat idle. They are now used.
+
+- `trees.js` gained `serializeModel` / `deserializeModel`. The saving that makes this practical
+  is dropping `binning.bins` — the discretised *training* matrix, megabytes of it, useless once
+  the trees exist. Only the thresholds are needed to bin new rows.
+- A **delegation channel** lets a worker ask the main thread to run work on the pool: the worker
+  posts `DELEGATE`, the main thread fans the molecules out with `run()`, and the answer comes
+  back as `DELEGATE_RESULT`. Returning null means "nothing free to help", and the asking worker
+  falls back to doing it itself — so a single-core machine still works.
+
+| | serial | parallel (3 helpers) |
+|---|---|---|
+| attribution | 117 s | **44.0 s** |
+| whole run | 140.3 s | **67.4 s** |
+
+2.7x on the stage and 2.1x end to end, against a ceiling of 3x. **The results are identical**:
+the same σ = 0.6426, the same normalised spread of exactly 1.0000 over all 14,731 atoms, the
+same model metrics.
+
+Two things this turned up:
+
+- **A guard that matched everything.** The worker distinguishes a delegation reply from a
+  request with `data.type === WISP.DELEGATE_RESULT`. Ordinary requests carry no `type`, so when
+  that constant was `undefined` the comparison was `undefined === undefined` — true for every
+  message — and the worker answered none of them. The app simply hung at "starting…" with an
+  empty console. The constant was undefined because of the next item.
+- **Caching had been lying for a while.** `python3 -m http.server` lets the browser hold ES
+  modules, workers and `importScripts` results, so edited files kept running their old versions
+  with no visible sign. It had already cost time on the test page twice. `app-js/serve.py` now
+  serves the same files with caching switched off, and `make serve_js` uses it.
 
 ### Phase 5 — MMP engine ✅ generation done
 

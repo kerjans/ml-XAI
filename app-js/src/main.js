@@ -50,6 +50,7 @@ async function main() {
         console.warn("RDKit failed to load on the main thread; depiction will be unavailable.", rdkitResult.reason);
     }
 
+    pool.onDelegate(handleDelegate);
     initUpload({ pool, onReady: refreshSubmitState });
     const refresh = initJobListWiring();
     el("submit-button").addEventListener("click", () => submit(refresh));
@@ -62,6 +63,50 @@ async function main() {
     await refresh();
     resetPanels();
     renderDataset();
+}
+
+/**
+ * Run work a job worker asked to spread over the rest of the pool.
+ *
+ * The job itself occupies one worker from start to finish, so the others sit
+ * idle while the longest stage — atom attribution, around 80% of a run — grinds
+ * through one molecule at a time. This hands those molecules to the free
+ * workers and stitches the results back together in order.
+ *
+ * Returning null means "no help available", and the asking worker falls back to
+ * doing it itself.
+ *
+ * @param {any} payload
+ */
+async function handleDelegate(payload) {
+    if (!payload || payload.kind !== "attribute") return null;
+
+    const molecules = payload.molecules || [];
+    // One worker is busy running the job that asked.
+    const helpers = Math.min(pool.free, pool.size - 1);
+    if (helpers < 1 || molecules.length < 2) return null;
+
+    const WISP = /** @type {any} */ (globalThis).WISP;
+    const sliceSize = Math.ceil(molecules.length / helpers);
+    const slices = [];
+    for (let start = 0; start < molecules.length; start += sliceSize) {
+        slices.push(molecules.slice(start, start + sliceSize));
+    }
+
+    const results = await Promise.all(
+        slices.map((slice) =>
+            pool.run(WISP.REQ.ATTRIBUTE, {
+                model: payload.model,
+                featureName: payload.featureName,
+                molecules: slice,
+            })
+        )
+    );
+
+    /** @type {number[][]} */
+    const attributions = [];
+    for (const part of results) attributions.push(...part);
+    return { attributions, workers: slices.length };
 }
 
 function initJobListWiring() {

@@ -36,6 +36,9 @@ export class WorkerPool {
         /** @private @type {Error | null} */
         this._fatal = null;
 
+        /** @private @type {((payload: any) => Promise<any>) | null} */
+        this._delegateHandler = null;
+
         for (let i = 0; i < this._size; i++) {
             const worker = new Worker(scriptUrl, { name: `wisp-compute-${i}` });
             const slot = { worker, busy: false, ready: false };
@@ -44,6 +47,8 @@ export class WorkerPool {
                 if (msg.type === "ready") {
                     slot.ready = true;
                     this._checkReady();
+                } else if (msg.type === "delegate") {
+                    this._handleDelegate(slot, msg);
                 } else if (msg.type === "error" && msg.fatal) {
                     this._fatal = new Error(msg.message || "worker failed to start");
                     this._checkReady();
@@ -59,6 +64,42 @@ export class WorkerPool {
 
     get size() {
         return this._size;
+    }
+
+    /** Workers that are not currently running a request. */
+    get free() {
+        return this._slots.filter((s) => !s.busy).length;
+    }
+
+    /**
+     * Handle work a worker wants run elsewhere in the pool.
+     *
+     * The handler is called on the main thread and may use `run()` to spread
+     * the work over the idle workers. Its result is posted back to the worker
+     * that asked. A handler that returns null means "do it yourself", which is
+     * what happens when there is nothing free to help.
+     *
+     * @param {(payload: any) => Promise<any>} handler
+     */
+    onDelegate(handler) {
+        this._delegateHandler = handler;
+    }
+
+    /** @private */
+    async _handleDelegate(slot, msg) {
+        let payload = null;
+        let error = null;
+        try {
+            if (this._delegateHandler) payload = await this._delegateHandler(msg.payload);
+        } catch (err) {
+            error = err && err.message ? err.message : String(err);
+        }
+        slot.worker.postMessage({
+            type: "delegateResult",
+            requestId: msg.requestId,
+            payload,
+            error,
+        });
     }
 
     /** @private */
