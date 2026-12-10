@@ -24,7 +24,14 @@
 
 import { rdkit } from "../chem/rdkit.js";
 import { renderContourMap } from "./contour.js";
-import { downloadCsv, downloadSvg, exportButton, safeFilename } from "./export.js";
+import {
+    downloadCsv,
+    downloadSvg,
+    downloadZip,
+    exportButton,
+    formatSvgMarkup,
+    safeFilename,
+} from "./export.js";
 
 /* global d3 */
 
@@ -157,8 +164,9 @@ export function renderHeatmaps() {
     status.className = "gallery-status";
 
     const csvBtn = attributionsCsvButton(token, entries, status);
+    const mapsBtn = mapsZipButton(token, entries, status);
 
-    bar.append(prev, label, next, rendererMenu(), csvBtn, legend);
+    bar.append(prev, label, next, rendererMenu(), csvBtn, mapsBtn, legend);
     host.appendChild(bar);
     host.appendChild(status);
 
@@ -175,6 +183,90 @@ export function renderHeatmaps() {
     host.appendChild(list);
 
     void fillPage(token, page, slots, { status, lo, hi });
+}
+
+const TIMER_ICON_SVG =
+    '<svg class="export-timer-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
+    '<path fill="currentColor" d="M6 1.5a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5H8.75v1.04' +
+    'a5.75 5.75 0 1 1-1.5 0V2.25H6.75A.75.75 0 0 1 6 1.5zm2 3.25a4.25 4.25 0 1 0 0 8.5' +
+    ' 4.25 4.25 0 0 0 0-8.5zm0 1.5a.75.75 0 0 1 .75.75v2.19l1.28 1.28a.75.75 0 1 1-1.06 1.06' +
+    'l-1.5-1.5A.75.75 0 0 1 7.25 9.5V7A.75.75 0 0 1 8 6.25z"/></svg>';
+
+/**
+ * Render one molecule's attribution map in the active renderer.
+ * @param {{smiles: string, attributions: number[]}} spec
+ * @param {number} vmax
+ * @returns {string | null}
+ */
+function renderHeatmapMarkup(spec, vmax) {
+    let markup = null;
+    if (renderer === "contour-map-render") {
+        markup = renderContourMap(spec, vmax, { width: 220, height: 180 });
+    }
+    // The contour renderer needs the drawing's own geometry and gives
+    // up if it cannot recover it; fall back rather than show a gap.
+    if (!markup) markup = renderMolecule(spec, vmax);
+    return markup;
+}
+
+/**
+ * Standalone colour-bar SVG included in the maps ZIP archive.
+ * @param {number} vmax
+ */
+function buildLegendSvg(vmax) {
+    const lo = (-vmax).toFixed(2);
+    const hi = vmax.toFixed(2);
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n' +
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 48" width="240" height="48">\n' +
+        '  <defs>\n' +
+        '    <linearGradient id="scale" x1="0" y1="0" x2="1" y2="0">\n' +
+        `      <stop offset="0%" stop-color="${NEG}"/>\n` +
+        '      <stop offset="50%" stop-color="#ffffff"/>\n' +
+        `      <stop offset="100%" stop-color="${POS}"/>\n` +
+        '    </linearGradient>\n' +
+        '  </defs>\n' +
+        '  <rect x="0" y="0" width="240" height="48" fill="#ffffff"/>\n' +
+        '  <rect x="20" y="10" width="200" height="14" rx="2" fill="url(#scale)" stroke="#ccd5e0"/>\n' +
+        '  <g font-family="sans-serif" font-size="11" fill="#1c2733">\n' +
+        `    <text x="20" y="38" text-anchor="start">${lo}</text>\n` +
+        '    <text x="120" y="38" text-anchor="middle">0</text>\n' +
+        `    <text x="220" y="38" text-anchor="end">${hi}</text>\n` +
+        '  </g>\n' +
+        '</svg>\n'
+    );
+}
+
+/**
+ * Ensure attributions for every molecule in the job with progress callbacks.
+ */
+async function ensureAllAttributions(jobResult, attrService, token, entries, labelSpan, status) {
+    if (!attrService.scale) {
+        await attrService.calibrate((done, total) => {
+            if (currentResult !== jobResult || service !== attrService) return;
+            labelSpan.textContent = `Calibrating ${done}/${total}…`;
+            if (token === renderToken) {
+                status.textContent = `calibrating the colour scale… ${done}/${total}`;
+            }
+        });
+    }
+    if (currentResult !== jobResult || service !== attrService) return null;
+
+    const values = await attrService.ensure(
+        entries.map((e) => e.id),
+        (done, total) => {
+            if (currentResult !== jobResult || service !== attrService) return;
+            if (total) {
+                labelSpan.textContent = `Computing ${done}/${total}…`;
+                if (token === renderToken) {
+                    status.textContent =
+                        `computing attributions for export (${done}/${total})…`;
+                }
+            }
+        }
+    );
+    if (currentResult !== jobResult || service !== attrService) return null;
+    return values;
 }
 
 /**
@@ -199,31 +291,15 @@ function attributionsCsvButton(token, entries, status) {
         btn.disabled = true;
         labelSpan.textContent = "Computing all…";
         try {
-            if (!attrService.scale) {
-                await attrService.calibrate((done, total) => {
-                    if (currentResult !== jobResult || service !== attrService) return;
-                    labelSpan.textContent = `Calibrating ${done}/${total}…`;
-                    if (token === renderToken) {
-                        status.textContent = `calibrating the colour scale… ${done}/${total}`;
-                    }
-                });
-            }
-            if (currentResult !== jobResult || service !== attrService) return;
-
-            const values = await attrService.ensure(
-                entries.map((e) => e.id),
-                (done, total) => {
-                    if (currentResult !== jobResult || service !== attrService) return;
-                    if (total) {
-                        labelSpan.textContent = `Computing ${done}/${total}…`;
-                        if (token === renderToken) {
-                            status.textContent =
-                                `computing attributions for export (${done}/${total})…`;
-                        }
-                    }
-                }
+            const values = await ensureAllAttributions(
+                jobResult,
+                attrService,
+                token,
+                entries,
+                labelSpan,
+                status
             );
-            if (currentResult !== jobResult || service !== attrService) return;
+            if (!values) return;
 
             const rows = [];
             for (const entry of entries) {
@@ -254,16 +330,102 @@ function attributionsCsvButton(token, entries, status) {
         }
     });
 
-    btn.innerHTML =
-        '<svg class="export-timer-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
-        '<path fill="currentColor" d="M6 1.5a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5H8.75v1.04' +
-        'a5.75 5.75 0 1 1-1.5 0V2.25H6.75A.75.75 0 0 1 6 1.5zm2 3.25a4.25 4.25 0 1 0 0 8.5' +
-        ' 4.25 4.25 0 0 0 0-8.5zm0 1.5a.75.75 0 0 1 .75.75v2.19l1.28 1.28a.75.75 0 1 1-1.06 1.06' +
-        'l-1.5-1.5A.75.75 0 0 1 7.25 9.5V7A.75.75 0 0 1 8 6.25z"/></svg>';
+    btn.innerHTML = TIMER_ICON_SVG;
     btn.appendChild(labelSpan);
     btn.title =
         "Computes atom attributions for all molecules before exporting — " +
         "may take several minutes on large datasets";
+    return btn;
+}
+
+/**
+ * Full-dataset attribution maps ZIP export button with a timer warning icon.
+ * Computes all molecules' attributions, renders each map as a standalone SVG
+ * in the currently selected style (contour or balls) plus a colour-bar legend,
+ * and downloads them in a single ZIP archive.
+ *
+ * @param {number} token
+ * @param {Array<{id: string, smiles: string}>} entries
+ * @param {HTMLElement} status
+ */
+function mapsZipButton(token, entries, status) {
+    const defaultLabel = "Download Maps (ZIP)";
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = defaultLabel;
+
+    const btn = exportButton("", async () => {
+        const jobResult = currentResult;
+        const attrService = service;
+        if (!attrService || !entries.length) return;
+
+        btn.disabled = true;
+        labelSpan.textContent = "Computing all…";
+        try {
+            const values = await ensureAllAttributions(
+                jobResult,
+                attrService,
+                token,
+                entries,
+                labelSpan,
+                status
+            );
+            if (!values) return;
+
+            const vmax = jobResult.taskType === "classification" ? 0.7 : attrService.scale.vmax;
+            const files = [{ name: "legend.svg", content: buildLegendSvg(vmax) }];
+            /** @type {Map<string, number>} */
+            const seenNames = new Map();
+
+            for (let i = 0; i < entries.length; i++) {
+                if (currentResult !== jobResult || service !== attrService) return;
+                const entry = entries[i];
+                const attributions = values.get(entry.id);
+                if (attributions) {
+                    const markup = renderHeatmapMarkup({ smiles: entry.smiles, attributions }, vmax);
+                    if (markup) {
+                        const base = safeFilename(entry.id);
+                        const count = (seenNames.get(base) || 0) + 1;
+                        seenNames.set(base, count);
+                        const fname =
+                            count === 1
+                                ? `${base}_attribution.svg`
+                                : `${base}_${count}_attribution.svg`;
+                        files.push({ name: fname, content: formatSvgMarkup(markup) });
+                    }
+                }
+                if ((i + 1) % 8 === 0 || i === entries.length - 1) {
+                    labelSpan.textContent = `Rendering ${i + 1}/${entries.length}…`;
+                    if (token === renderToken) {
+                        status.textContent = `rendering attribution maps (${i + 1}/${entries.length})…`;
+                    }
+                    await new Promise((r) => setTimeout(r, 0));
+                }
+            }
+
+            if (currentResult !== jobResult || service !== attrService) return;
+            downloadZip("atom_contribution_maps.zip", files);
+
+            if (token === renderToken && attrService.scale) {
+                status.textContent =
+                    `${attrService.count}/${attrService.total} molecules attributed so far · ` +
+                    `scale from a ${attrService.scale.sampleSize}-molecule sample`;
+            }
+        } catch (err) {
+            if (token === renderToken) {
+                status.textContent =
+                    "could not export maps: " + (err && err.message ? err.message : err);
+            }
+        } finally {
+            btn.disabled = false;
+            labelSpan.textContent = defaultLabel;
+        }
+    });
+
+    btn.innerHTML = TIMER_ICON_SVG;
+    btn.appendChild(labelSpan);
+    btn.title =
+        "Computes atom attributions for all molecules and downloads every map as a standalone SVG " +
+        "inside a ZIP archive (with colour-bar legend) — may take several minutes on large datasets";
     return btn;
 }
 
@@ -399,13 +561,7 @@ async function fillPage(token, page, slots, els) {
             const figure = li.querySelector(".zoomable");
             if (!figure) continue;
             const spec = { smiles: entry.smiles, attributions };
-            let markup = null;
-            if (renderer === "contour-map-render") {
-                markup = renderContourMap(spec, vmax, { width: 220, height: 180 });
-            }
-            // The contour renderer needs the drawing's own geometry and gives
-            // up if it cannot recover it; fall back rather than show a gap.
-            if (!markup) markup = renderMolecule(spec, vmax);
+            const markup = renderHeatmapMarkup(spec, vmax);
             figure.innerHTML = markup || "<p style='font-size:11px'>could not render</p>";
             const dl = li.querySelector(".tile-download");
             if (dl && markup) {
@@ -495,7 +651,7 @@ function tile(entry) {
     const dl = document.createElement("button");
     dl.type = "button";
     dl.className = "tile-download";
-    dl.textContent = "SVG";
+    dl.textContent = "↓ SVG";
     dl.title = "Download molecule heatmap as SVG";
     dl.hidden = true;
 

@@ -31,6 +31,15 @@ function title(host, text) {
 
 // ------------------------------------------------------------------ Models
 
+const FEATURE_LABELS = {
+    descriptors: "RDKit Molecular Descriptors",
+};
+
+/** @param {string} name */
+function featureLabel(name) {
+    return FEATURE_LABELS[name] || name;
+}
+
 /** @param {any} result */
 export function renderModels(result) {
     const host = panel("panel-models");
@@ -62,16 +71,17 @@ export function renderModels(result) {
     );
     for (const row of rows) {
         const tr = document.createElement("tr");
+        const feature = featureLabel(row.feature);
         const cells = isClassification
             ? [
                   row.model,
-                  row.feature,
+                  feature,
                   fmt2(row.accuracy),
                   fmt2(row.precision),
                   fmt2(row.recall),
                   fmt2(row.f1),
               ]
-            : [row.model, row.feature, fmt2(row.r2), fmt2(row.mae), fmt2(row.rmse)];
+            : [row.model, feature, fmt2(row.r2), fmt2(row.mae), fmt2(row.rmse)];
         for (const value of cells) {
             const td = document.createElement("td");
             td.textContent = String(value);
@@ -88,11 +98,12 @@ export function renderModels(result) {
                     result.taskType === "classification"
                         ? ["Model_Type", "Feature", "Accuracy", "Precision", "Recall", "F1"]
                         : ["Model_Type", "Feature", "r2", "R2", "MAE", "RMSE"];
-                const dataRows = rows.map((row) =>
-                    result.taskType === "classification"
-                        ? [row.model, row.feature, row.accuracy, row.precision, row.recall, row.f1]
-                        : [row.model, row.feature, row.r2, row.R2, row.mae, row.rmse]
-                );
+                const dataRows = rows.map((row) => {
+                    const feature = featureLabel(row.feature);
+                    return result.taskType === "classification"
+                        ? [row.model, feature, row.accuracy, row.precision, row.recall, row.f1]
+                        : [row.model, feature, row.r2, row.R2, row.mae, row.rmse];
+                });
                 downloadCsv("grid_search.csv", headers, dataRows);
             }),
         ])
@@ -767,8 +778,8 @@ function deltaScatter(host, opts) {
     }
 
     // Sized so the three splits sit side by side rather than wrapping.
-    const margin = { top: 8, right: 8, bottom: 40, left: 46 };
-    const w = 214;
+    const margin = { top: 8, right: 8, bottom: 40, left: 56 };
+    const w = 210;
     const h = 180;
 
     const svg = d3
@@ -828,6 +839,14 @@ function deltaScatter(host, opts) {
         .attr("text-anchor", "middle")
         .attr("font-size", 12)
         .text(opts.xLabel);
+
+    if (opts.valueLabel) {
+        svg.append("text")
+            .attr("transform", `translate(13,${margin.top + h / 2}) rotate(-90)`)
+            .attr("text-anchor", "middle")
+            .attr("font-size", 11)
+            .text(opts.valueLabel);
+    }
 }
 
 /**
@@ -891,6 +910,12 @@ function constantHistogram(host, constant) {
         .attr("text-anchor", "middle")
         .attr("font-size", 12)
         .text("ΔAttributions MMP (Constant)");
+
+    svg.append("text")
+        .attr("transform", `translate(14,${margin.top + h / 2}) rotate(-90)`)
+        .attr("text-anchor", "middle")
+        .attr("font-size", 12)
+        .text("Count (pairs)");
 }
 
 /** A titled white card to draw one chart into. */

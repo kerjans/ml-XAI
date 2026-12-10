@@ -121,3 +121,8 @@ Please acknowledge this work by citing the following papers if you use WISP or W
 }
 ```
 
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
+
