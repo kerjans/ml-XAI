@@ -148,6 +148,42 @@
         close(m.f1, 1);
     });
 
+    test("classification metrics handle non-0/1 labels and predicted-only classes", () => {
+        const m = ml.classificationMetrics([-1, -1, 1, 1], [-1, 1, 1, 1]);
+        close(m.accuracy, 0.75);
+        deepEq(m.confusion, [[1, 1], [0, 2]]);
+        deepEq(m.labels, [-1, 1]);
+
+        const unseen = ml.classificationMetrics([-1, -1], [-1, 1]);
+        close(unseen.accuracy, 0.5);
+        deepEq(unseen.labels, [-1, 1]);
+        deepEq(unseen.confusion, [[1, 1], [0, 0]]);
+    });
+
+    test("crossValClassificationMetrics averages fold accuracy and F1", () => {
+        const rows = [];
+        const y = [];
+        for (let i = 0; i < 40; i++) {
+            const label = i % 2 === 0 ? -1 : 1;
+            rows.push([label > 0 ? 1 : 0, i % 5]);
+            y.push(label);
+        }
+        const X = ml.fromRows(rows);
+        const make = () => ({
+            fit() {},
+            predictClasses(M) {
+                const out = new Float64Array(M.rows);
+                for (let i = 0; i < M.rows; i++) out[i] = M.data[i * M.cols] >= 0.5 ? 1 : -1;
+                return out;
+            },
+        });
+        const m = ml.crossValClassificationMetrics(make, {}, X, Float64Array.from(y), { folds: 5, seed: 42 });
+        close(m.accuracy, 1);
+        close(m.precision, 1);
+        close(m.recall, 1);
+        close(m.f1, 1);
+    });
+
     group("ml / search");
 
     test("expandGrid produces every combination", () => {
@@ -179,5 +215,29 @@
         const importance = ml.permutationImportance(model, X, y, { repeats: 5, seed: 0 });
         ok(importance[0].mean > 0.5, "column 0 matters: " + importance[0].mean);
         ok(Math.abs(importance[1].mean) < 1e-9, "column 1 does not: " + importance[1].mean);
+    });
+
+    test("permutation importance supports custom classification accuracy scoring", () => {
+        const rows = [];
+        const y = [];
+        const random = ml.rng(19);
+        for (let i = 0; i < 60; i++) {
+            const signal = i % 2;
+            rows.push([signal, random()]);
+            y.push(signal ? 2 : 1);
+        }
+        const X = ml.fromRows(rows);
+        const model = { predict: (M) => Array.from({ length: M.rows }, (_, i) => M.data[i * M.cols]) };
+
+        const importance = ml.permutationImportance(model, X, y, {
+            repeats: 5,
+            seed: 0,
+            score: (yTrue, yPred) => {
+                const hard = Array.from(yPred, (p) => (p >= 0.5 ? 2 : 1));
+                return ml.classificationMetrics(yTrue, hard).accuracy;
+            },
+        });
+        ok(importance[0].mean > 0.25, "signal column drops accuracy: " + importance[0].mean);
+        ok(Math.abs(importance[1].mean) < 1e-9, "noise column has zero importance: " + importance[1].mean);
     });
 })();

@@ -38,19 +38,40 @@ export function renderModels(result) {
     const table = document.createElement("table");
     table.className = "perf";
 
+    const isClassification = result.taskType === "classification";
+    const columns = isClassification
+        ? ["Model_Type", "Feature", "Accuracy", "Precision", "Recall", "F1"]
+        : ["Model_Type", "Feature", "r2", "MAE", "RMSE"];
+
     const head = document.createElement("tr");
-    for (const col of ["Model_Type", "Feature", "r2", "MAE", "RMSE"]) {
+    for (const col of columns) {
         const th = document.createElement("th");
         th.textContent = col;
         head.appendChild(th);
     }
     table.appendChild(head);
 
-    // Python sorted by MAE ascending and formatted to 2 decimals.
-    const rows = result.gridSearch.slice().sort((a, b) => a.mae - b.mae);
+    const fmt2 = (v) => (Number.isFinite(v) ? v.toFixed(2) : "n/a");
+
+    // Classification sorts by F1 descending; regression by MAE ascending (as Python did).
+    const rows = (result.gridSearch || []).slice().sort(
+        isClassification
+            ? (a, b) => (Number.isFinite(b.f1) ? b.f1 : -Infinity) - (Number.isFinite(a.f1) ? a.f1 : -Infinity)
+            : (a, b) => (Number.isFinite(a.mae) ? a.mae : Infinity) - (Number.isFinite(b.mae) ? b.mae : Infinity)
+    );
     for (const row of rows) {
         const tr = document.createElement("tr");
-        for (const value of [row.model, row.feature, row.r2.toFixed(2), row.mae.toFixed(2), row.rmse.toFixed(2)]) {
+        const cells = isClassification
+            ? [
+                  row.model,
+                  row.feature,
+                  fmt2(row.accuracy),
+                  fmt2(row.precision),
+                  fmt2(row.recall),
+                  fmt2(row.f1),
+              ]
+            : [row.model, row.feature, fmt2(row.r2), fmt2(row.mae), fmt2(row.rmse)];
+        for (const value of cells) {
             const td = document.createElement("td");
             td.textContent = String(value);
             tr.appendChild(td);
