@@ -12,7 +12,7 @@ authors:
   - family-names: Göller
     given-names: Andreas H.
 repository-code: "https://github.com/jmwoll/ml-XAI"
-url: "https://www.molecularxai-lab.com/"
+url: "https://jmwoll.github.io/ml-XAI/app-js/index.html"
 preferred-citation:
   type: article
   title: "When machine learning models learn chemistry I: quantifying explainability with matched molecular pairs"

@@ -21,13 +21,13 @@ WISP enables the quantitative evaluation of explainability methods applied to ma
 **Try out WISP in your browser — no installation required:**
 
 <p align="center">
-    <a href="https://www.molecularxai-lab.com/" target="_blank">
+    <a href="https://jmwoll.github.io/ml-XAI/app-js/index.html" target="_blank">
         <img src="Web-screenshot.png" alt="WISP-WEB" width="400"/>
     </a>
 </p>
 
 <p align="center">
-    <a href="https://www.molecularxai-lab.com/" target="_blank"><strong>Launch the WISP Web App</strong></a>
+    <a href="https://jmwoll.github.io/ml-XAI/app-js/index.html" target="_blank"><strong>Launch the WISP Web App</strong></a>
 </p>
 
 To run WISP-WEB locally (or deploy as static files, e.g. via GitHub Pages):
