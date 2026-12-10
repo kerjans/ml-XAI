@@ -130,3 +130,26 @@ export async function putArtifacts(jobId, artifacts) {
         tx.onerror = () => reject(tx.error);
     });
 }
+
+/**
+ * Remove every artifact belonging to one job.
+ * @param {string} jobId
+ */
+export async function removeArtifacts(jobId) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction("artifacts", "readwrite");
+        const store = tx.objectStore("artifacts");
+        const range = IDBKeyRange.bound([jobId, ""], [jobId, "\uffff"]);
+        const req = store.openCursor(range);
+        req.onsuccess = () => {
+            const cursor = req.result;
+            if (cursor) {
+                cursor.delete();
+                cursor.continue();
+            }
+        };
+        tx.oncomplete = () => resolve(undefined);
+        tx.onerror = () => reject(tx.error);
+    });
+}

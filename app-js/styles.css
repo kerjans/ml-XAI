@@ -403,9 +403,16 @@ button:active:not(.collapsible) {
     font-weight: 700;
 }
 
+.job-status[data-status=cancelled] {
+    color: #5a6577;
+    font-style: italic;
+}
+
 .logButton,
 .errButton-inactive,
 .errButton-active,
+.cancelButton,
+.deleteButton,
 .closeButton {
     color: #fff;
     border: none;
@@ -423,6 +430,18 @@ button:active:not(.collapsible) {
 }
 
 .errButton-active {
+    background-color: var(--red);
+}
+
+.cancelButton {
+    background-color: #c25e00;
+}
+
+.deleteButton {
+    background-color: #5b6778;
+}
+
+.deleteButton:hover {
     background-color: var(--red);
 }
 

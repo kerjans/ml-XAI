@@ -17,6 +17,8 @@ let selectedId = null;
 /**
  * @param {object} deps
  * @param {(jobId: string) => void} deps.onSelect
+ * @param {(jobId: string) => void} [deps.onCancel]
+ * @param {(jobId: string) => void} [deps.onDelete]
  */
 export async function renderJobList(deps) {
     const host = el("job-list");
@@ -39,7 +41,7 @@ export async function renderJobList(deps) {
 
 /**
  * @param {import("../state/jobs.js").Job} job
- * @param {{onSelect: (jobId: string) => void}} deps
+ * @param {{onSelect: (jobId: string) => void, onCancel?: (jobId: string) => void, onDelete?: (jobId: string) => void}} deps
  */
 function jobRow(job, deps) {
     const row = document.createElement("div");
@@ -89,6 +91,28 @@ function jobRow(job, deps) {
     errBtn.addEventListener("click", () => showOverlay(`${job.name} — stderr`, (job.logErr || []).join("\n")));
 
     row.append(open, statusLabel, logBtn, errBtn);
+
+    if (status === "running" && deps.onCancel) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.className = "cancelButton";
+        cancelBtn.textContent = "cancel";
+        cancelBtn.title = "Cancel running job";
+        cancelBtn.addEventListener("click", () => {
+            cancelBtn.disabled = true;
+            deps.onCancel(job.id);
+        });
+        row.appendChild(cancelBtn);
+    } else if (status !== "running" && deps.onDelete) {
+        const deleteBtn = document.createElement("button");
+        deleteBtn.className = "deleteButton";
+        deleteBtn.textContent = "delete";
+        deleteBtn.title = "Delete job and its stored results";
+        deleteBtn.addEventListener("click", () => {
+            deleteBtn.disabled = true;
+            deps.onDelete(job.id);
+        });
+        row.appendChild(deleteBtn);
+    }
 
     if (status === "running") {
         const bar = document.createElement("div");

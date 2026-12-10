@@ -1019,7 +1019,7 @@ async function runJob(id, payload) {
         });
     }
     if (unresolved) {
-        log(id, `${unresolved} pair(s) had no usable constant match and were left out`, "err");
+        log(id, `WARNING: ${unresolved} pair(s) had no usable constant match and were left out`);
     }
 
     const wispInputs = {
