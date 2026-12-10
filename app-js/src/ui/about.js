@@ -143,14 +143,14 @@ export function showAboutModal() {
     });
     frag.appendChild(copyBtn);
 
-    frag.appendChild(sectionHeading("Source & third-party licences"));
+    frag.appendChild(sectionHeading("Source & licences"));
     const foot = document.createElement("p");
     foot.className = "about-text";
     foot.appendChild(document.createTextNode("Source code: "));
     foot.appendChild(extLink("https://github.com/jmwoll/ml-XAI", "github.com/jmwoll/ml-XAI"));
     foot.appendChild(
         document.createTextNode(
-            " · Contact: TU Braunschweig, Institute of Physical and Theoretical Chemistry (molecularxai-lab@tu-braunschweig.de). " +
+            " (MIT License) · Contact: TU Braunschweig, Institute of Physical and Theoretical Chemistry (molecularxai-lab@tu-braunschweig.de). " +
                 "Vendored libraries: RDKit.js (BSD-3-Clause), D3 (ISC), InChI (MIT)."
         )
     );
