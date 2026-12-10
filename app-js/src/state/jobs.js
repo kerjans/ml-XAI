@@ -10,7 +10,7 @@
 import * as db from "./db.js";
 
 /**
- * @typedef {"running" | "done" | "failed"} JobStatus
+ * @typedef {"running" | "done" | "failed" | "cancelled"} JobStatus
  *
  * @typedef {object} JobSpec
  * @property {string} filename
@@ -70,16 +70,35 @@ export function load(id) {
 export async function destroy(id) {
     await db.remove("jobs", id);
     await db.remove("datasets", id);
+    await db.removeArtifacts(id);
 }
 
 /**
- * The displayed status. The Python UI showed "failed" whenever err.log had any
- * content, regardless of the recorded status; keep that behaviour.
+ * Mark jobs left in "running" state from a previous session as failed.
+ * @returns {Promise<number>} number of recovered jobs
+ */
+export async function recoverInterrupted() {
+    const all = await list();
+    let count = 0;
+    for (const job of all) {
+        if (job.status !== "running") continue;
+        job.status = "failed";
+        job.logErr = (job.logErr || []).concat(
+            "Interrupted: the page was reloaded or closed before this job finished."
+        );
+        await save(job);
+        count++;
+    }
+    return count;
+}
+
+/**
+ * The displayed status. Respects the job's recorded status rather than
+ * overriding a finished job to "failed" on non-fatal warnings in stderr.
  * @param {Job} job
  * @returns {JobStatus}
  */
 export function displayStatus(job) {
-    if (job.logErr && job.logErr.length > 0) return "failed";
     return job.status;
 }
 

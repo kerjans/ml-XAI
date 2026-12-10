@@ -39,19 +39,40 @@ export function renderModels(result) {
     const table = document.createElement("table");
     table.className = "perf";
 
+    const isClassification = result.taskType === "classification";
+    const columns = isClassification
+        ? ["Model_Type", "Feature", "Accuracy", "Precision", "Recall", "F1"]
+        : ["Model_Type", "Feature", "r2", "MAE", "RMSE"];
+
     const head = document.createElement("tr");
-    for (const col of ["Model_Type", "Feature", "r2", "MAE", "RMSE"]) {
+    for (const col of columns) {
         const th = document.createElement("th");
         th.textContent = col;
         head.appendChild(th);
     }
     table.appendChild(head);
 
-    // Python sorted by MAE ascending and formatted to 2 decimals.
-    const rows = result.gridSearch.slice().sort((a, b) => a.mae - b.mae);
+    const fmt2 = (v) => (Number.isFinite(v) ? v.toFixed(2) : "n/a");
+
+    // Classification sorts by F1 descending; regression by MAE ascending (as Python did).
+    const rows = (result.gridSearch || []).slice().sort(
+        isClassification
+            ? (a, b) => (Number.isFinite(b.f1) ? b.f1 : -Infinity) - (Number.isFinite(a.f1) ? a.f1 : -Infinity)
+            : (a, b) => (Number.isFinite(a.mae) ? a.mae : Infinity) - (Number.isFinite(b.mae) ? b.mae : Infinity)
+    );
     for (const row of rows) {
         const tr = document.createElement("tr");
-        for (const value of [row.model, row.feature, row.r2.toFixed(2), row.mae.toFixed(2), row.rmse.toFixed(2)]) {
+        const cells = isClassification
+            ? [
+                  row.model,
+                  row.feature,
+                  fmt2(row.accuracy),
+                  fmt2(row.precision),
+                  fmt2(row.recall),
+                  fmt2(row.f1),
+              ]
+            : [row.model, row.feature, fmt2(row.r2), fmt2(row.mae), fmt2(row.rmse)];
+        for (const value of cells) {
             const td = document.createElement("td");
             td.textContent = String(value);
             tr.appendChild(td);
@@ -294,6 +315,7 @@ export function renderImportance(result) {
     wrap.style.background = "#fff";
     wrap.style.borderRadius = "4px";
     wrap.style.padding = "8px";
+    wrap.style.overflowX = "auto";
     host.appendChild(wrap);
 
     const width = 560;
@@ -309,24 +331,33 @@ export function renderImportance(result) {
     const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
     const w = width - margin.left - margin.right;
 
-    const x = d3
-        .scaleLinear()
-        .domain([0, d3.max(data, (d) => d.mean + d.std) || 1])
-        .range([0, w]);
+    const minVal = Math.min(0, d3.min(data, (d) => d.mean - d.std) || 0);
+    const maxVal = Math.max(0, d3.max(data, (d) => d.mean + d.std) || 0) || 1;
+    const x = d3.scaleLinear().domain([minVal, maxVal]).range([0, w]);
     const y = d3.scaleBand().domain(data.map((d) => d.name)).range([0, h]).padding(0.25);
 
     g.append("g").attr("transform", `translate(0,${h})`).call(d3.axisBottom(x).ticks(5));
     g.append("g").call(d3.axisLeft(y));
+
+    if (minVal < 0) {
+        g.append("line")
+            .attr("x1", x(0))
+            .attr("x2", x(0))
+            .attr("y1", 0)
+            .attr("y2", h)
+            .attr("stroke", "#bbb")
+            .attr("stroke-dasharray", "3 2");
+    }
 
     const docs = (/** @type {any} */ (globalThis).WISP || {}).DESCRIPTOR_DOCS || {};
     /** A descriptor name says nothing on its own; the card says what it measures. */
     const describe = (d) => {
         const text = docs[d.name];
         return (
-            `<p class="hc-title">${d.name}</p>` +
-            `<p class="hc-doc">${
+            `<p class="hc-title">${hover.escapeHtml(d.name)}</p>` +
+            `<p class="hc-doc">${hover.escapeHtml(
                 text || "No description available for this descriptor."
-            }</p>` +
+            )}</p>` +
             `<div class="hc-row"><span>permutation importance</span>` +
             `<b>${d.mean.toFixed(4)} ± ${d.std.toFixed(4)}</b></div>`
         );
@@ -352,10 +383,10 @@ export function renderImportance(result) {
         .data(data)
         .join("rect")
         .attr("class", "bar")
-        .attr("x", 0)
+        .attr("x", (d) => x(Math.min(0, d.mean)))
         .attr("y", (d) => y(d.name))
         .attr("height", y.bandwidth())
-        .attr("width", (d) => x(d.mean))
+        .attr("width", (d) => Math.abs(x(d.mean) - x(0)))
         .attr("fill", "#2452ba")
         .attr("opacity", 0.75)
         .style("pointer-events", "none");
@@ -365,7 +396,7 @@ export function renderImportance(result) {
         .data(data)
         .join("line")
         .attr("class", "err")
-        .attr("x1", (d) => x(Math.max(0, d.mean - d.std)))
+        .attr("x1", (d) => x(d.mean - d.std))
         .attr("x2", (d) => x(d.mean + d.std))
         .attr("y1", (d) => y(d.name) + y.bandwidth() / 2)
         .attr("y2", (d) => y(d.name) + y.bandwidth() / 2)
@@ -447,13 +478,17 @@ function offerAnalysis(host, inputs) {
     host.appendChild(status);
 
     button.addEventListener("click", async () => {
+        const token = wispToken;
+        const targetResult = wispResult;
         button.disabled = true;
         status.textContent = "attributing…";
         try {
             const started = Date.now();
             const values = await wispService.ensure(needed, (done, total) => {
+                if (token !== wispToken) return;
                 status.textContent = total ? `attributing ${done}/${total}…` : "attributing…";
             });
+            if (token !== wispToken || targetResult !== wispResult) return;
             status.textContent = "running the analysis…";
 
             const WISP = /** @type {any} */ (globalThis).WISP;
@@ -464,9 +499,10 @@ function offerAnalysis(host, inputs) {
                 testIds: new Set(inputs.testIds),
             });
 
+            if (token !== wispToken || targetResult !== wispResult) return;
             wispSummary = {
-                taskType: wispResult.taskType,
-                nMolecules: wispResult.nMolecules,
+                taskType: targetResult.taskType,
+                nMolecules: targetResult.nMolecules,
                 nPairs: analysis.rows.length,
                 nMixed: analysis.nMixed,
                 nUnresolved: inputs.nUnresolved,
@@ -477,8 +513,9 @@ function offerAnalysis(host, inputs) {
                 all: analysis.all,
                 rows: analysis.rows,
             };
-            renderWisp(wispResult);
+            renderWisp(targetResult);
         } catch (err) {
+            if (token !== wispToken) return;
             button.disabled = false;
             status.textContent = "failed: " + (err && err.message ? err.message : err);
         }
@@ -496,6 +533,15 @@ let wispService = null;
 let wispResult = null;
 /** Cached per job, so switching tabs does not recompute. */
 let wispSummary = null;
+/** Guards against an in-flight Δ-analysis overwriting a newly selected job. */
+let wispToken = 0;
+
+/** Invalidate any in-flight Δ-analysis when clearing the results panels. */
+export function clearWisp() {
+    wispToken++;
+    wispResult = null;
+    wispSummary = null;
+}
 
 /**
  * @param {any} result
@@ -503,6 +549,7 @@ let wispSummary = null;
  */
 export function renderWisp(result, attributionService) {
     if (result !== wispResult) {
+        wispToken++;
         wispResult = result;
         wispSummary = null;
     }

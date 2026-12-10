@@ -896,8 +896,8 @@ The fidelity claims above were each checkable before this, but only one page at 
 layouts, with five shapes of result and the tolerance decision made five times. Now there is one
 suite.
 
-`tests/parity.html` runs every check in one pass: **76/76 across 5 suites**. It loads each suite
-in its own frame, one at a time, and discards it — four of the five instantiate RDKit, and
+`tests/parity.html` runs every check in one pass: **86/86 across 6 suites**. It loads each suite
+in its own frame, one at a time, and discards it — five of the six instantiate RDKit, and
 keeping them all alive at once costs far more memory than the checking is worth. Each suite
 still stands alone, and each publishes `window.__parity` in the same shape.
 
@@ -908,6 +908,7 @@ still stands alone, and each publishes `window.__parity` in the same shape.
 | matched pairs | `mmpdb.js` | the real `mmpdb 2.1` CLI | 163/163, none missing, none extra |
 | attributions | `attribution.js` | `atom_attributor_vec` | element by element |
 | Δ-analytics | `wisp.js` | `plotting_helper.py` | 45/45 |
+| D-MPNN | `mpnn.js` | chemprop 2.2.0 | forward pass to 2.6e-8 |
 
 **Tolerance is a property of the quantity, declared at the check** (`tests/parity-harness.js`):
 `exact` for counts and set membership, `float` (1e-9) for double arithmetic a different
@@ -990,16 +991,17 @@ colour scales.
 - **Model fits.** Independent implementations of gradient boosting and random forests will not
   match sklearn to the last digit, and the hyperparameter search is stochastic. Since model
   selection is "lowest MAE wins", a different model may legitimately win on the same data.
-- **The descriptor block** is 43 wide instead of ~210 (§3.2), which changes both feature
-  importance labels and model selection.
+- **The descriptor block** implements 196 of RDKit's 217 `descList` descriptors (178 exact,
+  18 charge-derived agreeing on 93–97% of molecules; §3b–3c), so feature-importance labels and
+  model selection may still differ slightly from Python.
 - **Standardization** covers a subset of transforms until tautomer canonicalization lands.
 - **Heatmap rendering** approximates RDKit's similarity-map contours with our own Gaussian
   field.
 
 The claim we should be able to defend: **the port reaches the same scientific conclusions** —
 the same attribution signs, the same variable-vs-whole-molecule r² ordering, comparable MMP
-accuracy — on the bundled datasets. Phase 7 is how we check it, and as of that phase the check
-is one page: `tests/parity.html`, 76/76.
+accuracy — on the bundled datasets. Phase 7 is how we check it, and the check is one page:
+`tests/parity.html`, 86/86 across 6 suites.
 
 ### 6.3 Bugs found in the Python version, to fix rather than reproduce
 - **Empty test-set MMP group → `ZeroDivisionError`.** Reproduced here: a 60-molecule run from

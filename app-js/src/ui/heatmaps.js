@@ -103,9 +103,7 @@ export function renderHeatmaps() {
     if (!service || !service.available) {
         const p = document.createElement("p");
         p.className = "placeholder";
-        p.textContent =
-            "Atom attributions were skipped for this job. Submit it again with the box " +
-            "unticked to compute them.";
+        p.textContent = "Atom attributions are not available for this job.";
         host.appendChild(p);
         return;
     }

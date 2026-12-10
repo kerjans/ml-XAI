@@ -538,10 +538,20 @@ async function trainModel(id, mols, featureBlocks, taskType, spec) {
     if (taskType === "classification") {
         const name = "Morgan_Fingerprint 2048Bit 2rad";
         const block = featureBlocks[name];
-        const make = () => new WISP.trees.RandomForest({ nEstimators: 100, seed: 42, classifier: true });
-        const metrics = ml.crossValMetrics(make, {}, ml.selectRows(block.matrix, split.train), ml.selectValues(y, split.train), { folds: 5, seed: 42 });
-        results.push({ model: "ProbabilisticRandomForest", feature: name, params: {}, ...metrics });
-        best = { model: "ProbabilisticRandomForest", feature: name, params: {}, make, metrics, kind: "tree" };
+        if (block && block.width) {
+            const classes = Array.from(new Set(Array.from(y))).sort((a, b) => a - b);
+            const make = () =>
+                new WISP.trees.RandomForest({ nEstimators: 100, seed: 42, classifier: true, classes });
+            const metrics = ml.crossValClassificationMetrics(
+                make,
+                {},
+                ml.selectRows(block.matrix, split.train),
+                ml.selectValues(y, split.train),
+                { folds: 5, seed: 42 }
+            );
+            results.push({ model: "ProbabilisticRandomForest", feature: name, params: {}, ...metrics });
+            best = { model: "ProbabilisticRandomForest", feature: name, params: {}, make, metrics, kind: "tree" };
+        }
     } else {
         // PARAM_GRID["HistGradientBoostingRegressor"] from ml_helper.py
         const grid = { learningRate: [0.01, 0.05, 0.1], maxDepth: [3, 5, 7, 64] };
@@ -615,6 +625,7 @@ async function trainModel(id, mols, featureBlocks, taskType, spec) {
     const yTest = ml.selectValues(y, split.test);
     let model;
     let predicted;
+    let Xtest = null;
     if (best.kind === "gnn") {
         log(id, `Refitting the D-MPNN on the full training split`);
         model = await trainGnn(
@@ -625,9 +636,10 @@ async function trainModel(id, mols, featureBlocks, taskType, spec) {
         predicted = model.predictGraphs(split.test.map((i) => graphFor(mols[i].smiles)));
     } else {
         const block = featureBlocks[best.feature];
+        Xtest = ml.selectRows(block.matrix, split.test);
         model = best.make(best.params);
         model.fit(ml.selectRows(block.matrix, split.train), ml.selectValues(y, split.train));
-        predicted = model.predict(ml.selectRows(block.matrix, split.test));
+        predicted = model.predict(Xtest);
     }
     // Carry the molecule along with each point so the evaluation plot can show
     // which one a dot is, the way the MMP chart does.
@@ -687,14 +699,40 @@ function computeImportance(id, featureBlocks, trained, taskType) {
     const Xtrain = ml.selectRows(block.matrix, trained.split.train);
     const ytrain = ml.selectValues(trained.y, trained.split.train);
 
+    const classes =
+        taskType === "classification"
+            ? Array.from(new Set(Array.from(trained.y))).sort((a, b) => a - b)
+            : null;
     const interp =
         taskType === "classification"
-            ? new WISP.trees.RandomForest({ nEstimators: 60, seed: 42, classifier: true })
+            ? new WISP.trees.RandomForest({ nEstimators: 60, seed: 42, classifier: true, classes })
             : new WISP.trees.HistGradientBoostingRegressor({ seed: 42 });
     interp.fit(Xtrain, ytrain);
 
     const t0 = Date.now();
-    const importance = ml.permutationImportance(interp, Xtrain, ytrain, { repeats: 10, seed: 0 });
+    // Score classification importance with negative Brier score on the
+    // predicted positive-class probabilities rather than hard-thresholded
+    // accuracy: a 60-tree forest evaluated on training data rarely flips across
+    // 0.5 from permuting one correlated descriptor, which collapses accuracy
+    // importance to 0.0000 for every feature.
+    const posClass = interp.classes ? interp.classes[1] : 1;
+    const importanceOpts =
+        taskType === "classification"
+            ? {
+                  repeats: 10,
+                  seed: 0,
+                  score: (yTrue, yPred) => {
+                      let sq = 0;
+                      for (let i = 0; i < yTrue.length; i++) {
+                          const target = yTrue[i] === posClass ? 1 : 0;
+                          const d = target - yPred[i];
+                          sq += d * d;
+                      }
+                      return yTrue.length ? -sq / yTrue.length : 0;
+                  },
+              }
+            : { repeats: 10, seed: 0 };
+    const importance = ml.permutationImportance(interp, Xtrain, ytrain, importanceOpts);
     importance.sort((a, b) => b.mean - a.mean);
 
     log(id, `permutation importance over ${names.length} descriptors (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
@@ -899,7 +937,15 @@ async function runJob(id, payload) {
     const evaluation = trained.evaluation;
 
     log(id, `Best Model: ${trained.best.model}`);
-    log(id, `With a MAE of: ${trained.best.metrics.mae.toFixed(4)}`);
+    if (taskType === "classification") {
+        log(
+            id,
+            `5-fold CV: accuracy ${trained.best.metrics.accuracy.toFixed(3)}, ` +
+                `F1 ${trained.best.metrics.f1.toFixed(3)}`
+        );
+    } else {
+        log(id, `With a MAE of: ${trained.best.metrics.mae.toFixed(4)}`);
+    }
     log(id, `Feature: ${trained.best.feature}`);
     log(id, ended(stages[1]));
 
@@ -1019,7 +1065,7 @@ async function runJob(id, payload) {
         });
     }
     if (unresolved) {
-        log(id, `${unresolved} pair(s) had no usable constant match and were left out`, "err");
+        log(id, `WARNING: ${unresolved} pair(s) had no usable constant match and were left out`);
     }
 
     const wispInputs = {

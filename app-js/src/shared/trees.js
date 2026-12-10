@@ -328,6 +328,23 @@
     // ----------------------------------------------------------- the models
 
     /**
+     * Infer the sorted [negative, positive] class labels from a binary target
+     * vector. When a degenerate fold sees only one class, keep [0, 1] for
+     * standard 0/1 targets so probabilities keep their usual meaning.
+     * @param {ArrayLike<number>} y
+     * @returns {[number, number]}
+     */
+    function inferBinaryClasses(y) {
+        const unique = Array.from(new Set(Array.from(y))).sort((a, b) => a - b);
+        if (unique.length >= 2) return [unique[0], unique[1]];
+        if (unique.length === 1) {
+            if (unique[0] === 0 || unique[0] === 1) return [0, 1];
+            return [unique[0], unique[0]];
+        }
+        return [0, 1];
+    }
+
+    /**
      * Random forest. `classifier: true` makes `predict` return the
      * positive-class probability, which is what ProbabilisticRandomForest did
      * and what every downstream attribution in WISP expects.
@@ -344,6 +361,12 @@
         this.maxLeaves = p.maxLeaves === undefined ? 4096 : p.maxLeaves;
         this.seed = p.seed === undefined ? 42 : p.seed;
         this.classifier = Boolean(p.classifier);
+        /** Optional [negative, positive] class labels for binary classification. */
+        this._fixedClasses =
+            Array.isArray(p.classes) && p.classes.length === 2
+                ? [p.classes[0], p.classes[1]].sort((a, b) => a - b)
+                : null;
+        this.classes = this._fixedClasses ? this._fixedClasses.slice() : null;
         /** sklearn's regressor default is every feature; sqrt is far cheaper
          *  on 2048-bit fingerprints and is sklearn's classifier default. */
         this.maxFeatures = p.maxFeatures || "sqrt";
@@ -357,7 +380,16 @@
         const sparse = buildSparseIndex(this.binning);
 
         const n = X.rows;
-        const grad = Float64Array.from(y);
+        let grad;
+        if (this.classifier) {
+            this.classes = this._fixedClasses ? this._fixedClasses.slice() : inferBinaryClasses(y);
+            const pos = this.classes[1];
+            grad = new Float64Array(n);
+            for (let i = 0; i < n; i++) grad[i] = y[i] === pos ? 1 : 0;
+        } else {
+            this.classes = null;
+            grad = Float64Array.from(y);
+        }
         const hess = new Float64Array(n).fill(1);
 
         const featuresPerSplit =
@@ -401,13 +433,19 @@
         return out;
     };
 
+    /** Threshold predicted positive-class probabilities into original class labels. */
+    RandomForest.prototype.classesFromProba = function (proba, threshold) {
+        const cut = threshold === undefined ? 0.5 : threshold;
+        const neg = this.classes ? this.classes[0] : 0;
+        const pos = this.classes ? this.classes[1] : 1;
+        const out = new Float64Array(proba.length);
+        for (let i = 0; i < proba.length; i++) out[i] = proba[i] >= cut ? pos : neg;
+        return out;
+    };
+
     /** Hard labels, for the classification metrics. */
     RandomForest.prototype.predictClasses = function (X, threshold) {
-        const proba = this.predict(X);
-        const cut = threshold === undefined ? 0.5 : threshold;
-        const out = new Float64Array(proba.length);
-        for (let i = 0; i < proba.length; i++) out[i] = proba[i] >= cut ? 1 : 0;
-        return out;
+        return this.classesFromProba(this.predict(X), threshold);
     };
 
     /**
@@ -512,6 +550,7 @@
             trees: model.trees,
             baseline: model.baseline === undefined ? 0 : model.baseline,
             classifier: Boolean(model.classifier),
+            classes: model.classes ? model.classes.slice() : null,
         };
     }
 
@@ -524,10 +563,11 @@
         const model =
             data.kind === "hgb"
                 ? new HistGradientBoostingRegressor()
-                : new RandomForest({ classifier: data.classifier });
+                : new RandomForest({ classifier: data.classifier, classes: data.classes });
         model.binning = data.binning;
         model.trees = data.trees;
         if (data.kind === "hgb") model.baseline = data.baseline;
+        else model.classes = Array.isArray(data.classes) && data.classes.length === 2 ? data.classes.slice() : null;
         return model;
     }
 
