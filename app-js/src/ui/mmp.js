@@ -12,6 +12,7 @@
  */
 
 import { smilesToSvg } from "../chem/rdkit.js";
+import { downloadCsv, downloadSvg, exportBar, exportButton } from "./export.js";
 import * as hover from "./hovercard.js";
 
 /* global d3 */
@@ -132,6 +133,12 @@ export function renderMMPOverview(data) {
     const svg = d3.select("#mmp-overview");
     svg.selectAll("*").remove();
 
+    const panel = document.getElementById("panel-mmp");
+    if (panel) {
+        const oldBar = panel.querySelector(".export-bar");
+        if (oldBar) oldBar.remove();
+    }
+
     if (!data || !data.length) {
         svg.attr("height", 60)
             .append("text")
@@ -251,6 +258,21 @@ export function renderMMPOverview(data) {
                 hover.hide();
             });
     });
+
+    if (panel) {
+        panel.appendChild(
+            exportBar([
+                exportButton("Download CSV", () => {
+                    downloadCsv(
+                        "mmp_overview.csv",
+                        ["rule", "target_diff", "smiles_1", "smiles_2"],
+                        data.map((d) => [d.rule, d.targetDiff, d.smiles1, d.smiles2])
+                    );
+                }),
+                exportButton("Download SVG", () => downloadSvg("mmp_overview.svg", svg.node())),
+            ])
+        );
+    }
 }
 
 function kernelDensityEstimator(kernel, X) {
