@@ -13,8 +13,9 @@ WISP enables the quantitative evaluation of explainability methods applied to ma
 ## WISP-WEB (`app-js/`) — Active Browser Application
 
 > **WISP-WEB lives in [`app-js/`](app-js/).** It is a self-contained, zero-build
-> JavaScript application that runs **100% locally in your browser** — no server,
-> no Python, no data uploaded — using vendored RDKit.js (WebAssembly), Web Workers,
+> JavaScript application that runs **100% locally in your browser** — no backend
+> server, no Python, no data uploaded (just static files hosted on GitHub Pages
+> or served locally) — using vendored RDKit.js (WebAssembly), Web Workers,
 > D3 visualizations, a ported `mmpdb` engine, histogram gradient boosting / random
 > forests, a chemprop-style D-MPNN, and on-demand atom attributions.
 
@@ -73,10 +74,10 @@ git checkout code-paper-version-1
 
 ### Usage
 
-We have provided different [notebooks](https://github.com/jmwoll/ml-XAI/tree/main/notebooks) to:
-* [Reproduce the publications](https://github.com/jmwoll/ml-XAI/blob/main/notebooks/Reproduce-Paper.ipynb)
-* See how [WISP is being used](https://github.com/jmwoll/ml-XAI/blob/main/notebooks/examples_wisp.ipynb) and
-* Explore how the [atom attributor is used](https://github.com/jmwoll/ml-XAI/blob/main/notebooks/examples_atom_attributor.ipynb) as a standalone tool.
+We have provided different [notebooks](https://github.com/kerjans/ml-XAI/tree/main/notebooks) to:
+* [Reproduce the publications](https://github.com/kerjans/ml-XAI/blob/main/notebooks/Reproduce-Paper.ipynb)
+* See how [WISP is being used](https://github.com/kerjans/ml-XAI/blob/main/notebooks/examples_wisp.ipynb) and
+* Explore how the [atom attributor is used](https://github.com/kerjans/ml-XAI/blob/main/notebooks/examples_atom_attributor.ipynb) as a standalone tool.
 
 In general, you can execute WISP by simply plugging in your dataset of interest:
 ```python
