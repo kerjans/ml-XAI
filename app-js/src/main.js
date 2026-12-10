@@ -11,12 +11,13 @@ import { AttributionService } from "./state/attributions.js";
 import * as db from "./state/db.js";
 import * as jobsStore from "./state/jobs.js";
 import { initShell, onTabShown, showTab, el, placeholder } from "./ui/shell.js";
-import { initUpload, currentSelection } from "./ui/upload.js";
+import { initUpload, currentSelection, loadDatasetText } from "./ui/upload.js";
 import { renderJobList, setSelected } from "./ui/joblist.js";
 import { renderModels, renderEvaluation, renderImportance, renderWisp, clearWisp } from "./ui/panels.js";
 import { renderMMPOverview } from "./ui/mmp.js";
 import { setHeatmapData, renderHeatmaps } from "./ui/heatmaps.js";
-import { renderDataset } from "./ui/dataset.js";
+import { renderDataset, setSampleLoader } from "./ui/dataset.js";
+import { showAboutModal } from "./ui/about.js";
 
 const WORKER_URL = new URL("./workers/compute.worker.js", import.meta.url);
 
@@ -57,6 +58,9 @@ async function main() {
     }
 
     initUpload({ pool, onReady: refreshSubmitState });
+    setSampleLoader(loadDatasetText);
+    const aboutBtn = document.getElementById("about-button");
+    if (aboutBtn) aboutBtn.addEventListener("click", showAboutModal);
     const refresh = initJobListWiring();
     el("submit-button").addEventListener("click", () => submit(refresh));
 
