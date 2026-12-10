@@ -14,6 +14,8 @@ import { setDatasetInfo, setValidation, setSelection, renderDataset } from "./da
 
 let currentText = "";
 let currentFilename = "";
+/** @type {any} */
+let currentValidation = null;
 
 /** The last job name we filled in, so we can tell ours from the user's. */
 let autoFilledName = "";
@@ -43,6 +45,8 @@ export function initUpload(deps) {
     input.addEventListener("change", () => {
         const file = input.files && input.files[0];
         if (file) readFile(file);
+        // Reset so re-selecting an edited file with the same name still fires change.
+        input.value = "";
     });
 
     dropZone.addEventListener("dragover", (ev) => {
@@ -61,7 +65,7 @@ export function initUpload(deps) {
         el(id).addEventListener("change", () => {
             syncSelection();
             deps.onReady();
-            scheduleValidation(deps.pool);
+            scheduleValidation(deps.pool, deps.onReady);
         });
     }
     el("id-column").addEventListener("change", deps.onReady);
@@ -112,8 +116,10 @@ export async function loadDatasetText(filename, text) {
         const info = await uploadDeps.pool.run(WISP.REQ.GUESS_COLUMNS, { text: currentText });
 
         fillSelectors(info);
+        currentValidation = info.validation || null;
         setDatasetInfo(info);
         syncSelection();
+        syncGnnControl();
         renderDataset();
         showTab("panel-dataset");
 
@@ -123,8 +129,10 @@ export async function loadDatasetText(filename, text) {
             `${info.columns.length} columns, ${usable} usable`;
     } catch (err) {
         status.textContent = `could not parse ${filename}: ${err.message}`;
+        currentValidation = null;
         clearSelectors();
         setDatasetInfo(null);
+        syncGnnControl();
         renderDataset();
     }
     uploadDeps.onReady();
@@ -138,12 +146,23 @@ function syncSelection() {
     });
 }
 
+/** Disable the GNN toggle on classification tasks, where D-MPNN is not run. */
+function syncGnnControl() {
+    const gnn = /** @type {HTMLInputElement | null} */ (document.getElementById("use_gnn"));
+    const note = document.getElementById("gnn-note");
+    if (!gnn) return;
+    const isClassification = Boolean(currentValidation && currentValidation.taskType === "classification");
+    gnn.disabled = isClassification;
+    if (note) note.hidden = !isClassification;
+}
+
 /**
  * Re-validate after a column change, debounced so dragging through a long
  * dropdown does not queue a validation per option.
  * @param {import("../workers/pool.js").WorkerPool} pool
+ * @param {() => void} onReady
  */
-function scheduleValidation(pool) {
+function scheduleValidation(pool, onReady) {
     clearTimeout(validateTimer);
     validateTimer = setTimeout(async () => {
         const smilesCol = /** @type {HTMLSelectElement} */ (el("smiles-column")).value;
@@ -158,8 +177,11 @@ function scheduleValidation(pool) {
                 smilesCol,
                 targetCol,
             });
+            currentValidation = validation;
             setValidation(validation);
+            syncGnnControl();
             renderDataset();
+            onReady();
             status.textContent =
                 `${currentFilename} — ${validation.usable} usable of ${validation.total} rows`;
         } catch (err) {
@@ -204,7 +226,8 @@ export function currentSelection() {
     const name = /** @type {HTMLInputElement} */ (el("name-column")).value;
     const gnn = /** @type {HTMLInputElement} */ (el("use_gnn"));
 
-    if (!currentText || !smilesCol || !targetCol) return null;
+    if (!currentText || !smilesCol || !targetCol || smilesCol === targetCol) return null;
+    if (currentValidation && currentValidation.usable === 0) return null;
     return {
         text: currentText,
         name,
@@ -218,7 +241,7 @@ export function currentSelection() {
             // tests/bench-endpoints.html sets it to compare model families
             // without paying for attributions it never looks at.
             skipAtomAttributions: false,
-            useGnn: gnn ? gnn.checked : true,
+            useGnn: gnn ? gnn.checked && !gnn.disabled : false,
         },
     };
 }

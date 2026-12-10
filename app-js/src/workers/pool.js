@@ -14,7 +14,14 @@
  * @typedef {object} RunHandlers
  * @property {(stage: string, fraction: number) => void} [onProgress]
  * @property {(line: string, stream?: "out" | "err") => void} [onLog]
+ * @property {AbortSignal} [signal]
  */
+
+function makeAbortError() {
+    const err = new Error("Job cancelled.");
+    err.name = "AbortError";
+    return err;
+}
 
 export class WorkerPool {
     /**
@@ -24,8 +31,10 @@ export class WorkerPool {
     constructor(scriptUrl, size) {
         const hc = navigator.hardwareConcurrency || 4;
         /** @private */
+        this._scriptUrl = scriptUrl;
+        /** @private */
         this._size = Math.max(1, Math.min(size || 4, Math.max(1, hc - 1)));
-        /** @private @type {{worker: Worker, busy: boolean, ready: boolean}[]} */
+        /** @private @type {{worker: Worker, busy: boolean, ready: boolean, index: number}[]} */
         this._slots = [];
         /** @private @type {Array<() => void>} */
         this._queue = [];
@@ -37,23 +46,51 @@ export class WorkerPool {
         this._fatal = null;
 
         for (let i = 0; i < this._size; i++) {
-            const worker = new Worker(scriptUrl, { name: `wisp-compute-${i}` });
-            const slot = { worker, busy: false, ready: false };
-            worker.addEventListener("message", (ev) => {
-                const msg = ev.data || {};
-                if (msg.type === "ready") {
-                    slot.ready = true;
-                    this._checkReady();
-                } else if (msg.type === "error" && msg.fatal) {
-                    this._fatal = new Error(msg.message || "worker failed to start");
-                    this._checkReady();
-                }
-            });
-            worker.addEventListener("error", (ev) => {
+            this._slots.push(this._spawnSlot(i));
+        }
+    }
+
+    /** @private @param {number} index */
+    _spawnSlot(index) {
+        const worker = new Worker(this._scriptUrl, { name: `wisp-compute-${index}` });
+        const slot = { worker, busy: false, ready: false, index };
+        worker.addEventListener("message", (ev) => {
+            const msg = ev.data || {};
+            if (msg.type === "ready") {
+                slot.ready = true;
+                this._checkReady();
+                this._drain();
+            } else if (msg.type === "error" && msg.fatal) {
+                this._fatal = new Error(msg.message || "worker failed to start");
+                this._checkReady();
+            }
+        });
+        worker.addEventListener("error", (ev) => {
+            if (!slot.ready) {
                 this._fatal = new Error(ev.message || "worker script error");
                 this._checkReady();
-            });
-            this._slots.push(slot);
+            }
+        });
+        return slot;
+    }
+
+    /** @private Terminate a slot's worker (and any nested workers) and replace it. */
+    _respawnSlot(slot) {
+        try {
+            slot.worker.terminate();
+        } catch (err) {
+            // ignore
+        }
+        const replacement = this._spawnSlot(slot.index);
+        const pos = this._slots.indexOf(slot);
+        if (pos >= 0) this._slots[pos] = replacement;
+    }
+
+    /** @private Start the next queued task if a ready, idle worker is available. */
+    _drain() {
+        while (this._queue.length && this._slots.some((s) => s.ready && !s.busy)) {
+            const next = this._queue.shift();
+            if (next) next();
         }
     }
 
@@ -63,7 +100,7 @@ export class WorkerPool {
 
     /** Workers that are not currently running a request. */
     get free() {
-        return this._slots.filter((s) => !s.busy).length;
+        return this._slots.filter((s) => s.ready && !s.busy).length;
     }
 
     /** @private */
@@ -98,20 +135,54 @@ export class WorkerPool {
      * @returns {Promise<any>}
      */
     run(kind, payload, handlers) {
+        const signal = handlers && handlers.signal;
+        if (signal && signal.aborted) return Promise.reject(makeAbortError());
+
         return new Promise((resolve, reject) => {
+            let settled = false;
+            /** @type {{worker: Worker, busy: boolean, ready: boolean, index: number} | null} */
+            let activeSlot = null;
+            /** @type {((ev: MessageEvent) => void) | null} */
+            let onMessage = null;
+            /** @type {((ev: ErrorEvent) => void) | null} */
+            let onError = null;
+
+            const cleanup = () => {
+                if (signal) signal.removeEventListener("abort", onAbort);
+                if (activeSlot && onMessage) activeSlot.worker.removeEventListener("message", onMessage);
+                if (activeSlot && onError) activeSlot.worker.removeEventListener("error", onError);
+            };
+
+            const onAbort = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                const qIdx = this._queue.indexOf(start);
+                if (qIdx >= 0) this._queue.splice(qIdx, 1);
+                if (activeSlot) {
+                    const slot = activeSlot;
+                    activeSlot = null;
+                    this._respawnSlot(slot);
+                }
+                reject(makeAbortError());
+            };
+
+            if (signal) signal.addEventListener("abort", onAbort, { once: true });
+
             const start = () => {
-                const slot = this._slots.find((s) => !s.busy);
+                if (settled) return;
+                const slot = this._slots.find((s) => s.ready && !s.busy);
                 if (!slot) {
                     this._queue.push(start);
                     return;
                 }
                 slot.busy = true;
+                activeSlot = slot;
                 const id = ++this._seq;
 
-                /** @param {MessageEvent} ev */
-                const onMessage = (ev) => {
+                onMessage = (ev) => {
                     const msg = ev.data || {};
-                    if (msg.id !== id) return;
+                    if (msg.id !== id || settled) return;
 
                     if (msg.type === "progress") {
                         handlers?.onProgress?.(msg.stage, msg.fraction);
@@ -123,16 +194,27 @@ export class WorkerPool {
                     }
 
                     // Terminal message.
-                    slot.worker.removeEventListener("message", onMessage);
+                    settled = true;
+                    cleanup();
                     slot.busy = false;
-                    const next = this._queue.shift();
-                    if (next) next();
+                    activeSlot = null;
+                    this._drain();
 
                     if (msg.type === "result") resolve(msg.payload);
                     else reject(new Error(msg.message || "worker error"));
                 };
 
+                onError = (ev) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    activeSlot = null;
+                    this._respawnSlot(slot);
+                    reject(new Error(ev.message || "worker error"));
+                };
+
                 slot.worker.addEventListener("message", onMessage);
+                slot.worker.addEventListener("error", onError);
                 slot.worker.postMessage({ id, kind, payload });
             };
             start();

@@ -235,7 +235,10 @@
      * matching get_and_train_class_model's `average="weighted"`.
      */
     function classificationMetrics(yTrue, yPred) {
-        const labels = Array.from(new Set(Array.from(yTrue))).sort((a, b) => a - b);
+        const labelSet = new Set();
+        for (let i = 0; i < yTrue.length; i++) labelSet.add(yTrue[i]);
+        for (let i = 0; i < yPred.length; i++) labelSet.add(yPred[i]);
+        const labels = Array.from(labelSet).sort((a, b) => a - b);
         const index = new Map(labels.map((l, i) => [l, i]));
         const k = labels.length;
 
@@ -402,6 +405,43 @@
         return { r2: totals.r2 / used, R2: totals.R2 / used, mae: totals.mae / used, rmse: totals.rmse / used };
     }
 
+    /**
+     * Cross-validated classification metrics (accuracy and weighted
+     * precision/recall/F1), averaged across folds.
+     */
+    function crossValClassificationMetrics(makeModel, params, X, y, opts) {
+        const folds = kFold(X.rows, (opts && opts.folds) || 5, opts && opts.seed);
+        const totals = { accuracy: 0, precision: 0, recall: 0, f1: 0 };
+        let used = 0;
+        for (const fold of folds) {
+            if (!fold.train.length || !fold.test.length) continue;
+            const model = makeModel(params);
+            model.fit(selectRows(X, fold.train), selectValues(y, fold.train));
+            const Xfold = selectRows(X, fold.test);
+            let predicted;
+            if (typeof model.predictClasses === "function") {
+                predicted = model.predictClasses(Xfold);
+            } else {
+                const proba = model.predict(Xfold);
+                predicted = new Float64Array(proba.length);
+                for (let i = 0; i < proba.length; i++) predicted[i] = proba[i] >= 0.5 ? 1 : 0;
+            }
+            const m = classificationMetrics(selectValues(y, fold.test), predicted);
+            totals.accuracy += m.accuracy;
+            totals.precision += m.precision;
+            totals.recall += m.recall;
+            totals.f1 += m.f1;
+            used++;
+        }
+        if (!used) return { accuracy: NaN, precision: NaN, recall: NaN, f1: NaN };
+        return {
+            accuracy: totals.accuracy / used,
+            precision: totals.precision / used,
+            recall: totals.recall / used,
+            f1: totals.f1 / used,
+        };
+    }
+
     // --------------------------------------------------- feature importance
 
     /**
@@ -470,6 +510,7 @@
         halvingRandomSearch,
         crossValScore,
         crossValMetrics,
+        crossValClassificationMetrics,
         permutationImportance,
     };
 })(self);
