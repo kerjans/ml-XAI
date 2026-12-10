@@ -133,7 +133,10 @@ export function attach(selection, content, opts) {
  */
 export function moleculeCard(mol, rows) {
     const lines = (rows || [])
-        .map(([label, value]) => `<div class="hc-row"><span>${label}</span><b>${value}</b></div>`)
+        .map(
+            ([label, value]) =>
+                `<div class="hc-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`
+        )
         .join("");
     const svg = depiction(mol.smiles, 150);
     return (
@@ -150,7 +153,10 @@ export function moleculeCard(mol, rows) {
  */
 export function pairCard(pair, rows) {
     const lines = (rows || [])
-        .map(([label, value]) => `<div class="hc-row"><span>${label}</span><b>${value}</b></div>`)
+        .map(
+            ([label, value]) =>
+                `<div class="hc-row"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`
+        )
         .join("");
     const left = depiction(pair.smiles1, 140);
     const right = depiction(pair.smiles2, 140);
@@ -160,6 +166,6 @@ export function pairCard(pair, rows) {
     );
 }
 
-function escapeHtml(s) {
+export function escapeHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
