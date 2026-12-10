@@ -857,6 +857,9 @@ ul.gallery > li .mol-id {
 }
 
 .export-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     padding: 4px 10px;
     font-size: 12px;
     border: 1px solid #9eb2d4;
@@ -866,9 +869,19 @@ ul.gallery > li .mol-id {
     cursor: pointer;
 }
 
-.export-button:hover {
+.export-button:hover:not(:disabled) {
     background: #eef3fd;
     border-color: var(--blue);
+}
+
+.export-button:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.export-timer-icon {
+    flex: none;
+    color: #b45309;
 }
 
 .tile-foot {

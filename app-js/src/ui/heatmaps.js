@@ -155,22 +155,13 @@ export function renderHeatmaps() {
     const hi = document.createElement("span");
     legend.append(lo, swatch, hi);
 
-    const csvBtn = exportButton("Download Attributions CSV", () => {
-        const rows = [];
-        for (const entry of entries) {
-            const vals = service.peek(entry.id);
-            if (!vals) continue;
-            rows.push([entry.id, entry.smiles, JSON.stringify(vals.map((v) => Number(v.toFixed(6))))]);
-        }
-        downloadCsv("atom_attributions.csv", ["id", "smiles", "attributions"], rows);
-    });
-    csvBtn.title = "Download normalised attributions for all molecules attributed so far";
+    const status = document.createElement("p");
+    status.className = "gallery-status";
+
+    const csvBtn = attributionsCsvButton(token, entries, status);
 
     bar.append(prev, label, next, rendererMenu(), csvBtn, legend);
     host.appendChild(bar);
-
-    const status = document.createElement("p");
-    status.className = "gallery-status";
     host.appendChild(status);
 
     // --- grid, drawn empty and filled in as attributions arrive
@@ -186,6 +177,96 @@ export function renderHeatmaps() {
     host.appendChild(list);
 
     void fillPage(token, page, slots, { status, lo, hi });
+}
+
+/**
+ * Full-dataset attributions CSV export button with a timer warning icon.
+ * Forces every molecule in the job to be attributed before downloading so
+ * the CSV is always complete rather than silently partial.
+ *
+ * @param {number} token
+ * @param {Array<{id: string, smiles: string}>} entries
+ * @param {HTMLElement} status
+ */
+function attributionsCsvButton(token, entries, status) {
+    const defaultLabel = "Download Attributions CSV";
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = defaultLabel;
+
+    const btn = exportButton("", async () => {
+        const jobResult = currentResult;
+        const attrService = service;
+        if (!attrService || !entries.length) return;
+
+        btn.disabled = true;
+        labelSpan.textContent = "Computing all…";
+        try {
+            if (!attrService.scale) {
+                await attrService.calibrate((done, total) => {
+                    if (currentResult !== jobResult || service !== attrService) return;
+                    labelSpan.textContent = `Calibrating ${done}/${total}…`;
+                    if (token === renderToken) {
+                        status.textContent = `calibrating the colour scale… ${done}/${total}`;
+                    }
+                });
+            }
+            if (currentResult !== jobResult || service !== attrService) return;
+
+            const values = await attrService.ensure(
+                entries.map((e) => e.id),
+                (done, total) => {
+                    if (currentResult !== jobResult || service !== attrService) return;
+                    if (total) {
+                        labelSpan.textContent = `Computing ${done}/${total}…`;
+                        if (token === renderToken) {
+                            status.textContent =
+                                `computing attributions for export (${done}/${total})…`;
+                        }
+                    }
+                }
+            );
+            if (currentResult !== jobResult || service !== attrService) return;
+
+            const rows = [];
+            for (const entry of entries) {
+                const vals = values.get(entry.id);
+                if (!vals) continue;
+                rows.push([
+                    entry.id,
+                    entry.smiles,
+                    JSON.stringify(vals.map((v) => Number(v.toFixed(6)))),
+                ]);
+            }
+            downloadCsv("atom_attributions.csv", ["id", "smiles", "attributions"], rows);
+
+            if (token === renderToken && attrService.scale) {
+                status.textContent =
+                    `${attrService.count}/${attrService.total} molecules attributed so far · ` +
+                    `scale from a ${attrService.scale.sampleSize}-molecule sample`;
+            }
+        } catch (err) {
+            if (token === renderToken) {
+                status.textContent =
+                    "could not export attributions: " +
+                    (err && err.message ? err.message : err);
+            }
+        } finally {
+            btn.disabled = false;
+            labelSpan.textContent = defaultLabel;
+        }
+    });
+
+    btn.innerHTML =
+        '<svg class="export-timer-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">' +
+        '<path fill="currentColor" d="M6 1.5a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5H8.75v1.04' +
+        'a5.75 5.75 0 1 1-1.5 0V2.25H6.75A.75.75 0 0 1 6 1.5zm2 3.25a4.25 4.25 0 1 0 0 8.5' +
+        ' 4.25 4.25 0 0 0 0-8.5zm0 1.5a.75.75 0 0 1 .75.75v2.19l1.28 1.28a.75.75 0 1 1-1.06 1.06' +
+        'l-1.5-1.5A.75.75 0 0 1 7.25 9.5V7A.75.75 0 0 1 8 6.25z"/></svg>';
+    btn.appendChild(labelSpan);
+    btn.title =
+        "Computes atom attributions for all molecules before exporting — " +
+        "may take several minutes on large datasets";
+    return btn;
 }
 
 /**
