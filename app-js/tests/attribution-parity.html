@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — attribution parity</title>
+    <link rel="stylesheet" href="parity.css">
+</head>
+
+<body>
+    <h1>Attribution parity against Python</h1>
+    <p class="sub">
+        Runs the mutation-based attributor against the same toy model WISP's own
+        <code>test_atom_attributor.py</code> uses — one that simply counts carbon atoms — so
+        the attributions are model-independent and can be compared with Python element by
+        element. The expected values come from running
+        <code>WISP.atom_attributor_vec.attribute_atoms</code> directly.
+        Part of the <a href="parity.html">parity suite</a>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/d3.v7.min.js"></script>
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="parity-harness.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/molblock.js"></script>
+    <script src="../src/shared/attribution.js"></script>
+
+    <script>
+        /** Produced by WISP/atom_attributor_vec.py with a carbon-counting model. */
+        const EXPECTED = {
+            "CCOCC": [1.0, 1.0, -0.1429, 1.0, 1.0],
+            "c1ccccc1O": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -0.0909],
+            "CC(=O)N": [1.0, 1.0, -0.1429, -0.0909],
+        };
+
+        const suite = new ParitySuite("attribution", "WISP's own carbon-count test model");
+
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            function withMol(input, fn) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(input);
+                    if (!mol || !mol.is_valid()) return null;
+                    return fn(mol);
+                } catch (e) {
+                    return null;
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            const chem = {
+                smilesToMolblock: (s) => withMol(s, (m) => m.get_molblock()),
+                molblockToSmiles: (mb) => withMol(mb, (m) => m.get_smiles()),
+            };
+
+            /** The same model: count carbon atoms. */
+            const countCarbons = (smilesList) => {
+                const map = new Map();
+                for (const smiles of smilesList) {
+                    const n = withMol(smiles, (m) => {
+                        const doc = JSON.parse(m.get_json());
+                        const mol = doc.molecules[0];
+                        const defaultZ = (doc.defaults && doc.defaults.atom && doc.defaults.atom.z) || 6;
+                        return mol.atoms.filter((a) => (a.z === undefined ? defaultZ : a.z) === 6).length;
+                    });
+                    if (n !== null) map.set(smiles, n);
+                }
+                return map;
+            };
+
+            const rows = [];
+
+            for (const [smiles, expected] of Object.entries(EXPECTED)) {
+                const atoms = withMol(smiles, (m) => m.get_num_atoms());
+                const got = Array.from(
+                    WISP.attribution.attributeChunk([{ smiles, atoms }], chem, countCarbons)[0]
+                );
+                // Python emits nothing for an atom it could not mutate; the
+                // port emits zero, which is the same statement.
+                const want = got.map((v, i) => (expected[i] === undefined ? 0 : expected[i]));
+                suite.checkSeries(smiles, got, want, 1e-3);
+                rows.push({
+                    smiles,
+                    got: got.map((v) => +v.toFixed(4)),
+                    want: expected,
+                    sum: +got.reduce((a, b) => a + b, 0).toFixed(4),
+                });
+            }
+
+            suite.note(
+                "The model counts carbon atoms, so the attributions are model-independent " +
+                "and comparable with Python element by element. Expected values come from " +
+                "running WISP.atom_attributor_vec.attribute_atoms directly."
+            );
+            suite.publish(out);
+
+            const h = document.createElement("h2");
+            h.textContent = "per-atom values";
+            out.appendChild(h);
+            const table = document.createElement("table");
+            table.innerHTML = "<tr><th>smiles</th><th>javascript</th><th>python</th><th>sum</th></tr>";
+            for (const r of rows) {
+                const tr = document.createElement("tr");
+                for (const v of [r.smiles, JSON.stringify(r.got), JSON.stringify(r.want), r.sum]) {
+                    const td = document.createElement("td");
+                    td.className = "smi";
+                    td.textContent = v;
+                    tr.appendChild(td);
+                }
+                table.appendChild(tr);
+            }
+            out.appendChild(table);
+        })().catch((err) => suite.fail(document.getElementById("out"), err));
+    </script>
+</body>
+
+</html>

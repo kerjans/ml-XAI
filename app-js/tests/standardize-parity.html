@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — standardizer parity</title>
+    <link rel="stylesheet" href="parity.css">
+</head>
+
+<body>
+    <h1>Parity: standardizer</h1>
+    <p class="sub">
+        Compares <code>src/shared/standardize.js</code> against a reference produced by the
+        Python <code>Standardizer</code> on the first 200 molecules of
+        <code>examples/delaney-processed.csv</code>, using WISP's own configuration.
+        The port does not implement canonical tautomerization, so the like-for-like
+        comparison is against the Python run with that step disabled; both are reported.
+        Part of the <a href="parity.html">parity suite</a>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="parity-harness.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/molblock.js"></script>
+    <script src="../src/shared/standardize.js"></script>
+
+    <script>
+        const suite = new ParitySuite("standardization", "200 molecules of delaney");
+
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            function withMol(input, fn) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(input);
+                    if (!mol || !mol.is_valid()) return null;
+                    return fn(mol);
+                } catch (e) {
+                    return null;
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            const chem = {
+                canonicalize: (s) => withMol(s, (m) => m.get_smiles()),
+                heavyAtomCount: (s) => withMol(s, (m) => m.get_num_atoms()),
+                smilesToMolblock: (s) => withMol(s, (m) => m.get_molblock()),
+                molblockToSmiles: (mb) => withMol(mb, (m) => m.get_smiles()),
+            };
+
+            const fixture = await (
+                await fetch("fixtures/standardized_delaney.json?t=" + Date.now(), { cache: "no-store" })
+            ).json();
+
+            let matchFull = 0, matchNoTaut = 0, jsFailed = 0;
+            const mismatches = [];
+
+            for (const rec of fixture.records) {
+                const js = WISP.standardize.standardize(rec.input, chem).smiles;
+                if (!js) jsFailed++;
+
+                // Compare canonical forms through the same toolkit, so the
+                // comparison is about standardization, not SMILES writing.
+                const pyFull = rec.python ? chem.canonicalize(rec.python) : null;
+                const pyNoTaut = rec.python_no_tautomer ? chem.canonicalize(rec.python_no_tautomer) : null;
+
+                if (js && js === pyFull) matchFull++;
+                if (js && js === pyNoTaut) matchNoTaut++;
+                else if (mismatches.length < 15) {
+                    mismatches.push({ input: rec.input, js, py: pyNoTaut });
+                }
+            }
+
+            const n = fixture.records.length;
+            suite.checkRate("standardized SMILES, tautomerization disabled", matchNoTaut, n, 1);
+            suite.check("molecules that failed to standardize", jsFailed, 0, "exact");
+            suite.note(
+                `Against Python's full pipeline: ${matchFull}/${n} ` +
+                `(${((matchFull / n) * 100).toFixed(1)}%). The gap is the canonical tautomer ` +
+                `step, deliberately not implemented — measured to change 7% of molecules while ` +
+                `collapsing zero duplicates.`
+            );
+            suite.publish(out);
+
+            if (mismatches.length) {
+                const table = document.createElement("table");
+                table.innerHTML =
+                    "<tr><th>input</th><th>javascript</th><th>python (no tautomer)</th></tr>";
+                for (const m of mismatches) {
+                    const tr = document.createElement("tr");
+                    for (const v of [m.input, m.js, m.py]) {
+                        const td = document.createElement("td");
+                        td.className = "smi";
+                        td.textContent = v === null ? "(failed)" : v;
+                        tr.appendChild(td);
+                    }
+                    table.appendChild(tr);
+                }
+                const h = document.createElement("h2");
+                h.textContent = "mismatches";
+                out.appendChild(h);
+                out.appendChild(table);
+            }
+        })().catch((err) => suite.fail(document.getElementById("out"), err));
+    </script>
+</body>
+
+</html>

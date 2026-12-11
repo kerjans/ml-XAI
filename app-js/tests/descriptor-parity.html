@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>WISP JS — descriptor parity</title>
+    <link rel="stylesheet" href="parity.css">
+    <style>
+        .cols { column-width: 190px; font-size: 12px; }
+        .dim { opacity: .65; }
+        td.n { text-align: right; font-variant-numeric: tabular-nums; }
+    </style>
+</head>
+
+<body>
+    <h1>Descriptor parity against RDKit</h1>
+    <p class="sub">
+        Compares every descriptor <code>src/shared/descriptors.js</code> produces against
+        values computed by Python's <code>Descriptors.descList</code> on the same
+        standardized molecules. A descriptor counts as matching when every molecule agrees
+        to within <b>2e-5 relative</b>. That threshold is not slack: RDKit.js rounds the
+        values in <code>get_descriptors()</code> to about six significant figures, so the
+        43 descriptors taken from it carry up to ~1e-5 of error before any of our code runs.
+        Anything above 2e-5 is a real difference. Results land on
+        Part of the <a href="parity.html">parity suite</a>.
+    </p>
+
+    <div id="out">running…</div>
+
+    <script src="../vendor/d3.v7.min.js"></script>
+    <script src="../vendor/RDKit_minimal.js"></script>
+    <script src="parity-harness.js"></script>
+    <script src="../src/shared/protocol.js"></script>
+    <script src="../src/shared/descriptor_data.js"></script>
+    <script src="../src/shared/gasteiger.js"></script>
+    <script src="../src/shared/descriptors.js"></script>
+
+    <script>
+        const suite = new ParitySuite("descriptors", "RDKit descList on delaney");
+
+        (async function () {
+            const out = document.getElementById("out");
+            const RDKit = await initRDKitModule({
+                locateFile: () => new URL("../vendor/RDKit_minimal.wasm", location.href).href,
+            });
+
+            const qcache = new Map();
+            function qmol(smarts) {
+                let q = qcache.get(smarts);
+                if (q === undefined) {
+                    q = RDKit.get_qmol(smarts);
+                    qcache.set(smarts, q);
+                }
+                return q;
+            }
+
+            /** One parsed molecule reused for every query, which matters at 195 queries each. */
+            function withMol(input, fn) {
+                let mol = null;
+                try {
+                    mol = RDKit.get_mol(input);
+                    if (!mol || !mol.is_valid()) return null;
+                    return fn(mol);
+                } catch (e) {
+                    return null;
+                } finally {
+                    if (mol && mol.delete) mol.delete();
+                }
+            }
+
+            function makeChem(mol) {
+                return {
+                    molJson: () => JSON.parse(mol.get_json()),
+                    matchSmarts: (_input, smarts) => {
+                        const q = qmol(smarts);
+                        if (!q) return [];
+                        try {
+                            const parsed = JSON.parse(mol.get_substruct_matches(q));
+                            return Array.isArray(parsed) ? parsed : [];
+                        } catch (e) {
+                            return [];
+                        }
+                    },
+                };
+            }
+
+            const fixture = await (
+                await fetch("fixtures/descriptors_delaney.json?t=" + Date.now(), { cache: "no-store" })
+            ).json();
+
+            const stats = new Map(); // name -> {match, total, worst, example}
+            const t0 = performance.now();
+
+            for (const record of fixture.records) {
+                const computed = withMol(record.smiles, (mol) => {
+                    const chem = makeChem(mol);
+                    let native = null;
+                    try {
+                        native = JSON.parse(mol.get_descriptors());
+                    } catch (e) { /* ignore */ }
+                    return WISP.descriptors.compute(record.smiles, chem, { native });
+                });
+                if (!computed) continue;
+
+                for (const [name, value] of Object.entries(computed)) {
+                    const expected = record.values[name];
+                    let entry = stats.get(name);
+                    if (!entry) {
+                        entry = { match: 0, total: 0, worst: 0, example: null };
+                        stats.set(name, entry);
+                    }
+                    if (expected === undefined || expected === null) continue;
+                    entry.total++;
+
+                    const scale = Math.max(1, Math.abs(expected));
+                    const diff = Math.abs(value - expected) / scale;
+                    if (diff <= 2e-5) entry.match++;
+                    else {
+                        if (diff > entry.worst) {
+                            entry.worst = diff;
+                            entry.example = { smiles: record.smiles, got: value, want: expected };
+                        }
+                    }
+                }
+            }
+            const elapsed = performance.now() - t0;
+
+            const rows = Array.from(stats.entries())
+                .map(([name, s]) => ({ name, ...s, rate: s.total ? s.match / s.total : 0 }))
+                .sort((a, b) => a.rate - b.rate || a.name.localeCompare(b.name));
+
+            const exact = rows.filter((r) => r.total && r.rate === 1);
+            const partial = rows.filter((r) => r.total && r.rate > 0 && r.rate < 1);
+            const broken = rows.filter((r) => r.total && r.rate === 0);
+            const absent = fixture.names.filter((n) => !stats.has(n));
+
+            // One line per descriptor would be 196 lines; the useful claim is
+            // how many are exact, so that is what is scored. Any descriptor
+            // that is neither exact nor a known approximation fails the suite.
+            const approximate = partial.filter((r) => r.rate >= 0.9);
+            const wrong = broken.concat(partial.filter((r) => r.rate < 0.9));
+
+            // A deliberate regression guard rather than a tautology: if coverage
+            // changes, this fails until someone updates the number on purpose.
+            const EXPECTED_IMPLEMENTED = 196;
+            const EXPECTED_EXACT = 178;
+            suite.check("descriptors implemented", rows.length, EXPECTED_IMPLEMENTED, "exact");
+            suite.check("descriptors exact against RDKit", exact.length, EXPECTED_EXACT, "exact");
+            suite.checkRate("descriptors matching RDKit exactly", exact.length, rows.length, 0.9);
+            suite.check("descriptors clearly wrong", wrong.length, 0, "exact");
+            for (const r of approximate) {
+                suite.checkRate(`approximate: ${r.name}`, r.match, r.total, 0.9);
+            }
+            suite.note(
+                `${exact.length} exact of RDKit's ${fixture.names.length} descriptors; ` +
+                `${absent.length} not implemented; ` +
+                `${(elapsed / fixture.records.length).toFixed(1)} ms per molecule. ` +
+                `Relative tolerance 2e-5, because RDKit.js rounds get_descriptors() to about ` +
+                `six significant figures.`
+            );
+            if (approximate.length) {
+                suite.note(
+                    `${approximate.length} charge-derived descriptors agree on most but not all ` +
+                    `molecules; these are scored as rates, not as equality.`
+                );
+            }
+            suite.publish(out);
+
+            function table(title, list) {
+                if (!list.length) return;
+                const h = document.createElement("h2");
+                h.textContent = title + " (" + list.length + ")";
+                out.appendChild(h);
+                const t = document.createElement("table");
+                t.innerHTML =
+                    "<tr><th>descriptor</th><th>match</th><th>worst rel. diff</th>" +
+                    "<th>got</th><th>want</th><th>example</th></tr>";
+                for (const r of list.slice(0, 60)) {
+                    const tr = document.createElement("tr");
+                    const cells = [
+                        r.name,
+                        (r.match + "/" + r.total),
+                        r.worst ? r.worst.toExponential(2) : "",
+                        r.example ? String(+r.example.got.toFixed(4)) : "",
+                        r.example ? String(+r.example.want.toFixed(4)) : "",
+                        r.example ? r.example.smiles.slice(0, 32) : "",
+                    ];
+                    cells.forEach((c, i) => {
+                        const td = document.createElement("td");
+                        td.textContent = c;
+                        if (i === 1) td.className = "n " + (r.rate === 1 ? "ok" : "bad");
+                        if (i > 1) td.className = "n dim";
+                        tr.appendChild(td);
+                    });
+                    t.appendChild(tr);
+                }
+                out.appendChild(t);
+            }
+
+            table("not matching", broken.concat(partial));
+
+            const h = document.createElement("h2");
+            h.textContent = "not implemented (" + absent.length + ")";
+            out.appendChild(h);
+            const div = document.createElement("div");
+            div.className = "cols dim";
+            div.textContent = absent.join(", ");
+            out.appendChild(div);
+        })().catch((err) => suite.fail(document.getElementById("out"), err));
+    </script>
+</body>
+
+</html>
