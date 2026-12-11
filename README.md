@@ -10,17 +10,9 @@ WISP enables the quantitative evaluation of explainability methods applied to ma
 * [When machine learning models learn chemistry I: quantifying explainability with matched molecular pairs](https://doi.org/10.1039/D5DD00398A) (*Digital Discovery*, 2026, **5**, 571–582; [ChemRxiv preprint](https://doi.org/10.26434/chemrxiv-2025-d57kp))
 * [When machine learning models learn chemistry II: applying WISP to real-world examples](https://doi.org/10.1039/D5DD00399G) (*Digital Discovery*, 2026, **5**, 583–591; [ChemRxiv preprint](https://doi.org/10.26434/chemrxiv-2025-zdqgr))
 
-## WISP-WEB (`app-js/`) — Active Browser Application
 
-> **WISP-WEB lives in [`app-js/`](app-js/).** It is a self-contained, zero-build
-> JavaScript application that runs **100% locally in your browser** — no backend
-> server, no Python, no data uploaded (just static files hosted on GitHub Pages
-> or served locally) — using vendored RDKit.js (WebAssembly), Web Workers,
-> D3 visualizations, a ported `mmpdb` engine, histogram gradient boosting / random
-> forests, a chemprop-style D-MPNN, and on-demand atom attributions.
-
-**Try out WISP in your browser — no installation required:**
-
+# Update: WISP v0.2 Web Version
+You can try out the online version of the tool here:
 <p align="center">
     <a href="https://jmwoll.github.io/ml-XAI/app-js/index.html" target="_blank">
         <img src="Web-screenshot.png" alt="WISP-WEB" width="400"/>
@@ -37,14 +29,9 @@ To run WISP-WEB locally (or deploy as static files, e.g. via GitHub Pages):
 cd app-js
 make serve   # serves http://localhost:8000/ with caching disabled
 ```
-
-See [`app-js/README.md`](app-js/README.md) for architecture, vendored licences, and the browser unit/parity test suites.
-
 ---
 
-## Python WISP (Legacy — Published Reference Implementation)
-
-The Python package in [`WISP/`](WISP/) is the reference implementation used for the two published papers and remains here for reproducibility.
+## Python WISP (Published Implementation)
 
 ### Requirements for the Python Version
 * python=3.11.11
@@ -60,13 +47,13 @@ The Python package in [`WISP/`](WISP/) is the reference implementation used for 
 WISP is directly installable from GitHub:
 
 ```bash
-pip install git+https://github.com/jmwoll/ml-XAI.git
+pip install git+https://github.com/kerjans/ml-XAI.git
 ```
 
 Or, if you want to clone the repository for development or paper reproduction:
 
 ```bash
-git clone https://github.com/jmwoll/ml-XAI.git
+git clone https://github.com/kerjans/ml-XAI.git
 cd ml-XAI
 pip install -e .
 git checkout code-paper-version-1
